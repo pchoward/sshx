@@ -236,6 +236,13 @@ impl Connection {
         })
     }
 
+    /// A new SFTP channel for bulk copies (one per running transfer).
+    pub async fn open_xfer_channel(&self) -> Result<crate::copy::XferChannel> {
+        let ch = self.open_session_channel().await?;
+        ch.request_subsystem(true, "sftp").await?;
+        crate::copy::XferChannel::new(RawSftpSession::new(ch.into_stream())).await
+    }
+
     /// Working directory of the shell tagged with `cwd::TAB_ENV=<tag>`
     /// (Linux servers that accept `LC_*`). `None` if it can't be found.
     pub async fn probe_cwd(&self, tag: &str) -> Result<Option<String>> {

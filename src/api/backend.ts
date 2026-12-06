@@ -10,7 +10,11 @@ import type {
   Listing,
   LocalPlaces,
   PlanSummary,
-  TransferEvent,
+  ConflictChoice,
+  ItemState,
+  QueueProgress,
+  QueueSettings,
+  QueueSnapshot,
   Prompt,
   PromptAnswer,
   SecretStatus,
@@ -56,7 +60,20 @@ export interface Backend {
 
   transferPlan(connId: string, direction: Direction, sources: string[], destDir: string, planId: string): Promise<PlanSummary>;
   transferDiscard(planId: string): void;
-  transferStart(planId: string, overwrite: boolean, onEvent: (ev: TransferEvent) => void): Promise<void>;
+  /** Queue a plan; `choice` answers its conflicts in advance (null = ask per file). */
+  queueAdd(planId: string, choice: ConflictChoice | null): Promise<number>;
+  queueSnapshot(): Promise<QueueSnapshot>;
+  queuePause(ids: number[]): void;
+  /** Resume paused items, retry failed ones. */
+  queueResume(ids: number[]): void;
+  /** Remove items (running ones stop; partial files are deleted). */
+  queueCancel(ids: number[]): void;
+  queueClear(states: ItemState[]): void;
+  queueAnswer(id: number, choice: ConflictChoice, applyToAll: boolean): void;
+  queueSettings(settings: QueueSettings): void;
+  /** Something in the queue changed: fetch a snapshot. */
+  onQueueChanged(cb: () => void): () => void;
+  onQueueProgress(cb: (p: QueueProgress) => void): () => void;
   /** Stop a long operation (delete, folder size, plan, transfer). */
   opCancel(opId: string): void;
 
@@ -136,11 +153,16 @@ async function tauriBackend(): Promise<Backend> {
     transferPlan: (connId, direction, sources, destDir, planId) =>
       invoke("transfer_plan", { connId, direction, sources, destDir, planId }),
     transferDiscard: (planId) => fire("transfer_discard", { planId }),
-    transferStart: (planId, overwrite, onEvent) => {
-      const ch = new Channel<TransferEvent>();
-      ch.onmessage = onEvent;
-      return invoke("transfer_start", { planId, overwrite, onEvent: ch });
-    },
+    queueAdd: (planId, choice) => invoke("queue_add", { planId, choice }),
+    queueSnapshot: () => invoke("queue_snapshot"),
+    queuePause: (ids) => fire("queue_pause", { ids }),
+    queueResume: (ids) => fire("queue_resume", { ids }),
+    queueCancel: (ids) => fire("queue_cancel", { ids }),
+    queueClear: (states) => fire("queue_clear", { states }),
+    queueAnswer: (id, choice, applyToAll) => fire("queue_answer", { id, choice, applyToAll }),
+    queueSettings: (settings) => fire("queue_settings", { settings }),
+    onQueueChanged: (cb) => subscribe<null>("queue-changed", () => cb()),
+    onQueueProgress: (cb) => subscribe<QueueProgress>("queue-progress", cb),
     opCancel: (opId) => fire("op_cancel", { opId }),
 
     onFileDrop: (cb) => {

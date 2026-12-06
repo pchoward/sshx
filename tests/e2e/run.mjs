@@ -108,6 +108,8 @@ function totp(secretB32) {
 // ---- tests ----
 const results = [];
 async function test(name, fn) {
+  const only = process.env.SSHX_E2E_ONLY;
+  if (only && !new RegExp(only).test(name)) return;
   try {
     await fn();
     results.push([name, "PASS"]);
@@ -265,12 +267,27 @@ try {
     await ctrlAltS();
     await waitFor("file browser", async () => !!(await panePath("remote")));
   }
+  // Counts from the queue tabs: "Successful (n)", "Failed (n)".
+  const queueCount = async (tab) =>
+    Number((await textOf(`[data-testid=queue-tab-${tab}]`)).match(/\((\d+)\)/)?.[1] ?? -1);
+  const queueTab = (tab) => js(`document.querySelector('[data-testid=queue-tab-${tab}]').click()`);
+  const queueLog = async () => {
+    await queueTab("log");
+    const t = await textOf("[data-testid=queue-log]");
+    await queueTab("queued");
+    return t;
+  };
   const waitTransfersDone = (n) =>
     waitFor(`${n} finished transfer(s)`, async () => {
-      const states = await js(`return [...document.querySelectorAll('.sftp-view[style*=flex] .transfer')].map(t=>t.dataset.state)`);
-      if (states.includes("failed")) throw new Error("transfer failed: " + (await textOf(".transfer.failed")));
-      return states.filter((x) => x === "done").length >= n;
+      if ((await queueCount("failed")) > 0) throw new Error("transfer failed: " + (await queueLog()));
+      return (await queueCount("done")) >= n;
     }, 30000);
+  const answerConflict = async (choice, all = false) => {
+    await waitFor("conflict dialog", async () => /already exists/.test((await modalTitle()) ?? ""));
+    await js(`document.querySelector('[data-testid=conflict-${choice}]').click()`);
+    if (all) await js(`document.querySelector('[data-testid=conflict-all]').click()`);
+    await js(`document.querySelector('[data-testid=conflict-ok]').click()`);
+  };
 
   await test("Ctrl+Alt+S opens the file browser in the shell's folder; follow terminal", async () => {
     await openSession("kc-save");
@@ -340,9 +357,9 @@ try {
     // Same download again: the file exists, so ask; overwrite.
     writeFileSync(join(down, "e2e-upload.txt"), "old");
     await key("remote", "F5");
-    await waitFor("conflict dialog", async () => /already exist/.test((await modalTitle()) ?? ""));
+    await waitFor("conflict dialog", async () => /already exists/.test((await modalTitle()) ?? ""));
     await shot("6-conflict");
-    await clickText(".modal button", "Overwrite");
+    await answerConflict("overwrite");
     await waitTransfersDone(3);
     if (readFileSync(join(down, "e2e-upload.txt"), "utf8") !== payload) throw new Error("overwrite did not replace the file");
     await shot("7-transfers");
@@ -353,6 +370,70 @@ try {
     await waitFor("delete confirmation", async () => /Delete/.test((await modalTitle()) ?? ""));
     await clickText(".modal button", "Delete");
     await waitRows("remote", "deleted rows gone", (n) => !n.includes("e2e-renamed") && !n.includes("e2e-upload.txt"));
+  });
+
+  await test("queue: speed limit, pause and resume from the partial file, rename on conflict", async () => {
+    const up = mkdtempSync(join(tmpdir(), "sshx-q-"));
+    const big = `e2e-big-${Date.now().toString(36)}`; // unique: the server outlives runs
+    const body = Buffer.alloc(3 * 1024 * 1024);
+    for (let i = 0; i < body.length; i++) body[i] = (i * 2654435761) >>> 24;
+    writeFileSync(join(up, `${big}.bin`), body);
+    await ensureSftp();
+    await js(`document.querySelector(arguments[0]+' button[title="Home folder"]').click()`, pane("remote"));
+    await waitFor("remote home", async () => (await panePath("remote")) === "/home/tester");
+    await js(`[...document.querySelectorAll('[data-testid=queue] button')].find(b=>/Settings/.test(b.innerText)).click()`);
+    await one("[data-testid=queue-speed-limit]");
+    await js(
+      `const i=document.querySelector('[data-testid=queue-speed-limit]');
+       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,'400');
+       i.dispatchEvent(new Event('input',{bubbles:true}))`,
+    );
+    await js(`document.querySelector('[data-testid=queue-settings-save]').click()`);
+    const doneBefore = await queueCount("done");
+
+    await goPath("local", up);
+    await waitRows("local", "big file", (n) => n.includes(`${big}.bin`));
+    await selectRow("local", `${big}.bin`);
+    await key("local", "F5");
+    await queueTab("queued");
+    await waitFor("upload running with progress", async () =>
+      /KB of|MB of/.test(await textOf("[data-testid=queue-row][data-state=running]").catch(() => "")), 15000)
+      .catch(async (e) => {
+        throw new Error(`${e.message}\n${await textOf("[data-testid=queue]")}`);
+      });
+    await shot("8-queue");
+    await js(`[...document.querySelectorAll('[data-testid=queue-row][data-state=running] button')].find(b=>b.innerText==='Pause').click()`);
+    await waitFor("paused", async () => !!(await js(`return document.querySelector('[data-testid=queue-row][data-state=paused]')`)));
+    // The real name doesn't exist yet: only the partial file.
+    await js(`document.querySelector(arguments[0]+' button[title^="Refresh"]').click()`, pane("remote"));
+    await waitRows("remote", "partial file", (n) => n.includes(`${big}.bin.filepart`) && !n.includes(`${big}.bin`));
+    await js(`[...document.querySelectorAll('[data-testid=queue-row][data-state=paused] button')].find(b=>b.innerText==='Resume').click()`);
+    await waitTransfersDone(doneBefore + 1);
+    const log = await queueLog();
+    if (!log.includes(`Uploaded /home/tester/${big}.bin (3.1 MB, resumed at`)) throw new Error("no resume in log:\n" + log);
+
+    // Again: it exists; Rename keeps both.
+    await selectRow("local", `${big}.bin`);
+    await key("local", "F5");
+    await answerConflict("rename");
+    await waitTransfersDone(doneBefore + 2);
+    await waitRows("remote", "renamed copy", (n) => n.includes(`${big} (1).bin`) && n.includes(`${big}.bin`) && !n.includes(`${big}.bin.filepart`));
+
+    // Speed limit off again; clean up.
+    await js(`[...document.querySelectorAll('[data-testid=queue] button')].find(b=>/Settings/.test(b.innerText)).click()`);
+    await one("[data-testid=queue-speed-limit]");
+    await js(
+      `const i=document.querySelector('[data-testid=queue-speed-limit]');
+       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,'0');
+       i.dispatchEvent(new Event('input',{bubbles:true}))`,
+    );
+    await js(`document.querySelector('[data-testid=queue-settings-save]').click()`);
+    await selectRow("remote", `${big}.bin`);
+    await selectRow("remote", `${big} (1).bin`, true);
+    await key("remote", "Delete");
+    await waitFor("delete confirmation", async () => /Delete/.test((await modalTitle()) ?? ""));
+    await clickText(".modal button", "Delete");
+    await waitRows("remote", "deleted", (n) => !n.includes(`${big}.bin`) && !n.includes(`${big} (1).bin`));
   });
 
   await test("Terminal here opens a shell in the browsed folder", async () => {

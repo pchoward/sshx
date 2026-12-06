@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use secrecy::SecretString;
+use sshx_core::copy;
 use sshx_core::cwd::{OscCwdParser, TAB_ENV};
 use sshx_core::transfer::{self, Direction};
 use sshx_core::*;
@@ -61,6 +62,47 @@ async fn scratch(fs: &RemoteFs) -> String {
     let d = format!("{}/it-{}", fs.home(), uuid::Uuid::new_v4());
     fs.mkdir(&d).await.unwrap();
     d
+}
+
+/// Run a plan the simple way: folders, then each file fresh.
+async fn run_plan(
+    ch: &XferChannel,
+    direction: Direction,
+    plan: &transfer::Plan,
+    stop: &StopToken,
+    mut progress: impl FnMut(u64),
+) -> Result<u64> {
+    let lim = RateLimiter::new(0);
+    let mut total = 0;
+    for it in &plan.items {
+        if it.is_dir {
+            match direction {
+                Direction::Upload => {
+                    if ch.remote_attrs(&it.dst).await?.is_none() {
+                        ch.mkdir(&it.dst).await?;
+                    }
+                }
+                Direction::Download => std::fs::create_dir_all(&it.dst).unwrap(),
+            }
+            continue;
+        }
+        let job = FileCopy {
+            direction,
+            src: it.src.clone(),
+            dst: it.dst.clone(),
+            mtime: it.mtime,
+            perms: it.perms,
+            mode: WriteMode::Fresh,
+            known_good: 0,
+        };
+        let base = total;
+        let c = copy::copy_file(ch, &job, &CopyOptions::default(), &lim, stop, |d| {
+            progress(base + d)
+        })
+        .await?;
+        total += c.size;
+    }
+    Ok(total)
 }
 
 #[tokio::test]
@@ -226,7 +268,7 @@ async fn upload_and_download_round_trip() {
     }
     let conn = connect(MODERN).await;
     let fs = conn.browse().await.unwrap();
-    let sftp = conn.open_sftp_session().await.unwrap();
+    let ch = conn.open_xfer_channel().await.unwrap();
     let remote = scratch(&fs).await;
 
     let local = tempfile::tempdir().unwrap();
@@ -247,12 +289,10 @@ async fn upload_and_download_round_trip() {
     );
     assert!(plan.items[0].is_dir && plan.items[0].dst == format!("{remote}/tree"));
     let mut calls = 0;
-    let done = transfer::run(&sftp, Direction::Upload, &plan, false, &stop, |_| {
-        calls += 1
-    })
-    .await
-    .unwrap();
-    assert_eq!((done.done_bytes, done.done_files), (plan.total_bytes, 3));
+    let done = run_plan(&ch, Direction::Upload, &plan, &stop, |_| calls += 1)
+        .await
+        .unwrap();
+    assert_eq!(done, plan.total_bytes);
     assert!(calls > 3);
     assert_eq!(
         fs.stat(&format!("{remote}/tree/big.bin"))
@@ -262,7 +302,7 @@ async fn upload_and_download_round_trip() {
         big.len() as u64
     );
 
-    // Uploading again: everything conflicts; overwrite=false skips.
+    // Uploading again: everything conflicts.
     let again = transfer::plan_upload(&fs, std::slice::from_ref(&src), &remote, &stop)
         .await
         .unwrap();
@@ -274,7 +314,7 @@ async fn upload_and_download_round_trip() {
         .await
         .unwrap();
     assert_eq!(plan.files, 3);
-    transfer::run(&sftp, Direction::Download, &plan, false, &stop, |_| {})
+    run_plan(&ch, Direction::Download, &plan, &stop, |_| {})
         .await
         .unwrap();
     assert_eq!(read(&back.join("tree/big.bin")), big);
@@ -296,31 +336,38 @@ async fn upload_and_download_round_trip() {
     .unwrap();
     assert_eq!(plan.files, 1);
     assert_eq!(plan.skipped.len(), 2);
-    transfer::run(&sftp, Direction::Download, &plan, false, &stop, |_| {})
+    run_plan(&ch, Direction::Download, &plan, &stop, |_| {})
         .await
         .unwrap();
     assert_eq!(read(&back.join("link-to-hello")), b"hello\n");
 
-    // A stopped upload leaves no partial file.
+    // A stopped upload leaves only the partial file, never a short file
+    // under the real name.
     let plan = transfer::plan_upload(&fs, &[src.join("big.bin")], &remote, &stop)
         .await
         .unwrap();
     let stop2 = StopToken::new();
     let s2 = stop2.clone();
-    let r = transfer::run(&sftp, Direction::Upload, &plan, true, &stop2, |p| {
-        if p.done_bytes > 512 * 1024 {
+    let r = run_plan(&ch, Direction::Upload, &plan, &stop2, |done| {
+        if done > 512 * 1024 {
             s2.stop();
         }
     })
     .await;
     assert!(matches!(r, Err(Error::Stopped)), "{r:?}");
     assert!(!fs.exists(&format!("{remote}/big.bin")).await.unwrap());
+    copy::remove_part(Some(&ch), Direction::Upload, &format!("{remote}/big.bin")).await;
+    assert!(
+        !fs.exists(&format!("{remote}/big.bin.filepart"))
+            .await
+            .unwrap()
+    );
 
     // Permission errors are reported in plain language.
     let plan = transfer::plan_upload(&fs, &[src.join("empty")], "/srv/fixtures", &stop)
         .await
         .unwrap();
-    let e = transfer::run(&sftp, Direction::Upload, &plan, false, &stop, |_| {})
+    let e = run_plan(&ch, Direction::Upload, &plan, &stop, |_| {})
         .await
         .unwrap_err();
     assert_eq!(e.to_string(), "Permission denied: /srv/fixtures/empty");

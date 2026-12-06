@@ -1,12 +1,12 @@
 // A file-browser tab: Commander (this computer | server) or Explorer (server
-// only), linked-terminal follow, OS file drops and the transfers strip.
+// only), linked-terminal follow and OS file drops. Copies go to the queue.
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { backend } from "../api/backend";
 import type { FileEntry, LocalPlaces } from "../api/types";
-import { useApp, type Tab, type Transfer } from "../store/app";
+import { useApp, type Tab } from "../store/app";
 import { useDrag } from "../lib/drag";
-import { baseName, formatEta, formatSize, isDirLike, joinPath } from "../lib/files";
+import { baseName, isDirLike, joinPath } from "../lib/files";
 import { FilePane, type FilesDrag, type FsSource, type Side } from "./FilePane";
 import { IconColumns, IconList, IconTerminal, IconUpload } from "./Icons";
 
@@ -272,79 +272,8 @@ export function SftpView({ tab, active }: { tab: Tab; active: boolean }) {
           <div className="filepane placeholder">{tab.state === "connected" ? "Opening the file browser…" : ""}</div>
         )}
       </div>
-
-      <Transfers tabId={tab.id} />
     </div>
   );
 }
 
 const parentOf = (p: string) => p.replace(/[\\/][^\\/]*$/, "") || "/";
-
-function Transfers({ tabId }: { tabId: string }) {
-  const all = useApp((s) => s.transfers);
-  const transfers = all.filter((t) => t.tabId === tabId);
-  if (!transfers.length) return null;
-  const finished = transfers.some((t) => t.state !== "running" && t.state !== "planning");
-  return (
-    <div className="transfers" data-testid="transfers">
-      <div className="transfers-head">
-        <span>Transfers</span>
-        <span className="spacer" />
-        {finished && (
-          <button className="link small" onClick={() => useApp.getState().clearTransfers(tabId)}>Clear finished</button>
-        )}
-      </div>
-      {transfers.map((t) => (
-        <TransferRow key={t.id} t={t} />
-      ))}
-    </div>
-  );
-}
-
-function TransferRow({ t }: { t: Transfer }) {
-  const [open, setOpen] = useState(false);
-  const speed = useRef({ at: 0, bytes: 0, rate: 0 });
-  const p = t.progress;
-  if (p && t.state === "running") {
-    // Smoothed rate from progress updates (~10/s).
-    const now = Date.now();
-    const s = speed.current;
-    if (s.at && now - s.at >= 500) {
-      const inst = ((p.doneBytes - s.bytes) * 1000) / (now - s.at);
-      s.rate = s.rate ? s.rate * 0.7 + inst * 0.3 : inst;
-      s.at = now;
-      s.bytes = p.doneBytes;
-    } else if (!s.at) {
-      s.at = now;
-      s.bytes = p.doneBytes;
-    }
-  }
-  const total = p?.totalBytes ?? t.summary?.totalBytes ?? 0;
-  const done = p?.doneBytes ?? 0;
-  const pct = total ? Math.min(100, (done / total) * 100) : t.state === "done" ? 100 : 0;
-  const files = p?.files ?? t.summary?.files ?? 0;
-  const status =
-    t.state === "planning" ? "Preparing…"
-    : t.state === "running" ? `${formatSize(done)} of ${formatSize(total)} · file ${Math.min((p?.doneFiles ?? 0) + 1, files)} of ${files}` +
-        (speed.current.rate > 0 ? ` · ${formatSize(speed.current.rate)}/s · ${formatEta(total - done, speed.current.rate)} left` : "")
-    : t.state === "done" ? `Done · ${files} file${files === 1 ? "" : "s"}, ${formatSize(total)}`
-    : t.state === "stopped" ? "Stopped"
-    : t.error?.message ?? "Failed";
-  return (
-    <div className={`transfer ${t.state}`} data-state={t.state}>
-      <span className="transfer-label" title={t.label}>{t.label}</span>
-      <div className="bar"><div style={{ width: `${pct}%` }} /></div>
-      <span className="transfer-status" title={p?.current ?? ""}>{status}</span>
-      {(t.state === "running" || t.state === "planning") && (
-        <button className="link small" onClick={() => useApp.getState().stopTransfer(t.id)}>Stop</button>
-      )}
-      {t.state === "failed" && t.error?.detail && (
-        <button className="link small" onClick={() => setOpen((v) => !v)}>{open ? "Hide details" : "Details"}</button>
-      )}
-      {t.summary && t.summary.skipped.length > 0 && t.state === "done" && (
-        <span className="muted small" title={t.summary.skipped.join("\n")}>{t.summary.skipped.length} skipped</span>
-      )}
-      {open && <pre className="detail selectable">{t.error?.detail}</pre>}
-    </div>
-  );
-}

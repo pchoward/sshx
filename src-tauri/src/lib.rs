@@ -4,6 +4,7 @@ mod commands;
 mod events;
 mod files;
 mod prompts;
+mod queue;
 mod state;
 mod tab;
 
@@ -28,7 +29,12 @@ pub fn run() {
             };
             std::fs::create_dir_all(&data_dir)?;
             let broker = Arc::new(prompts::PromptBroker::new(app.handle().clone()));
-            app.manage(Arc::new(state::AppState::new(data_dir, broker)));
+            let state = Arc::new(state::AppState::new(data_dir, broker));
+            app.manage(queue::QueueManager::start(
+                app.handle().clone(),
+                state.clone(),
+            ));
+            app.manage(state);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -58,7 +64,14 @@ pub fn run() {
             files::local_dir_size,
             files::transfer_plan,
             files::transfer_discard,
-            files::transfer_start,
+            queue::queue_add,
+            queue::queue_snapshot,
+            queue::queue_pause,
+            queue::queue_resume,
+            queue::queue_cancel,
+            queue::queue_clear,
+            queue::queue_answer,
+            queue::queue_settings,
             files::op_cancel,
         ])
         .run(tauri::generate_context!())

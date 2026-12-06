@@ -2,7 +2,19 @@
 // a host-key prompt on first connect, and a sample session tree.
 
 import type { Backend } from "./backend";
-import type { FileEntry, Prompt, PromptAnswer, PromptKind, SessionTree, TabEvent } from "./types";
+import type {
+  ConflictChoice,
+  FileEntry,
+  Prompt,
+  PromptAnswer,
+  PromptKind,
+  QueueItem,
+  QueueLogLine,
+  QueueProgress,
+  QueueSettings,
+  SessionTree,
+  TabEvent,
+} from "./types";
 import { newFolder, newSession } from "../lib/tree";
 
 const enc = (s: string) => btoa(unescape(encodeURIComponent(s)));
@@ -177,6 +189,85 @@ export function mockBackend(): Backend {
   const plans = new Map<string, { dir: "upload" | "download"; items: [string, MNode][]; dest: string }>();
   const stops = new Set<string>();
 
+  // ---- a simulated transfer queue (same states and rules as the real one)
+  let qItems: QueueItem[] = [];
+  let qSettings: QueueSettings = {
+    maxRunning: 3,
+    perConnection: 2,
+    speedLimitKib: 0,
+    preserveMtime: true,
+    preservePerms: false,
+    compatMode: false,
+    autoRetries: 2,
+  };
+  const qLog: QueueLogLine[] = [];
+  const batchChoice = new Map<string, ConflictChoice>();
+  const changedCbs = new Set<() => void>();
+  const progressCbs = new Set<(p: QueueProgress) => void>();
+  let nextId = 0;
+  const qChanged = () => changedCbs.forEach((cb) => cb());
+  const qLogLine = (text: string, error = false) => {
+    qLog.push({ time: Date.now(), error, text });
+    if (qLog.length > 1000) qLog.shift();
+  };
+  const fsOf = (it: QueueItem) => (it.direction === "upload" ? remote : local);
+  const finished = (st: QueueItem["state"]) => st === "done" || st === "skipped";
+  setInterval(() => {
+    let changed = false;
+    // Start what limits allow.
+    for (const it of qItems) {
+      if (qItems.filter((i) => i.state === "running").length >= qSettings.maxRunning) break;
+      if (it.state !== "queued") continue;
+      const parent = it.parent === null ? undefined : qItems.find((i) => i.id === it.parent);
+      if (parent && !finished(parent.state)) continue;
+      const to = fsOf(it);
+      const exists = to.nodes.get(it.dst);
+      const choice = it.choice ?? batchChoice.get(it.batch);
+      changed = true;
+      if (it.isDir) {
+        if (!exists) to.put(it.dst, null);
+        it.state = "done";
+        continue;
+      }
+      if (exists && !choice) {
+        it.state = "conflict";
+        it.existing = { size: exists.size, mtime: exists.mtime };
+        continue;
+      }
+      if (exists && (choice === "skip" || (choice === "overwriteIfNewer" && (it.mtime ?? 0) <= exists.mtime))) {
+        it.state = "skipped";
+        qLogLine(`Skipped ${it.dst} (exists)`);
+        continue;
+      }
+      if (exists && choice === "rename") {
+        let n = 1;
+        const name = (k: number) => it.dst.replace(/(\.[^./]*)?$/, (ext) => ` (${k})${ext}`);
+        while (to.nodes.has(name(n))) n++;
+        it.writtenTo = name(n);
+      }
+      if (exists && choice === "resume" && exists.size < it.size) it.doneBytes = exists.size;
+      it.state = "running";
+      it.attempts++;
+    }
+    // Move running ones along (~1.5 s per file, or 5 MB/s with a limit).
+    const items: QueueProgress["items"] = [];
+    for (const it of qItems.filter((i) => i.state === "running")) {
+      const step = qSettings.speedLimitKib ? (qSettings.speedLimitKib * 1024) / 10 : Math.max(it.size / 15, 1);
+      it.doneBytes = Math.min(it.size, it.doneBytes + step);
+      it.started = true;
+      items.push({ id: it.id, doneBytes: it.doneBytes, bps: step * 10 });
+      if (it.doneBytes >= it.size) {
+        fsOf(it).put(it.writtenTo ?? it.dst, it.size);
+        it.state = "done";
+        it.started = false;
+        qLogLine(`${it.direction === "upload" ? "Uploaded" : "Downloaded"} ${it.writtenTo ?? it.dst}`);
+        changed = true;
+      }
+    }
+    if (items.length) progressCbs.forEach((cb) => cb({ items, totalBps: items.reduce((a, i) => a + i.bps, 0) }));
+    if (changed) qChanged();
+  }, 100);
+
   let tree = sampleTree();
   const secrets = new Map<string, string>();
   const tabs = new Map<string, { emit: (e: TabEvent) => void; line: string; user: string; host: string }>();
@@ -350,37 +441,95 @@ export function mockBackend(): Backend {
       };
     },
     transferDiscard: (planId) => plans.delete(planId),
-    transferStart: async (planId, overwrite, onEvent) => {
+    queueAdd: async (planId, choice) => {
       const plan = plans.get(planId);
       plans.delete(planId);
       if (!plan) throw { message: "This transfer is no longer available", detail: "" };
-      const to = plan.dir === "upload" ? remote : local;
-      const files = plan.items.filter(([, n]) => !n.dir);
-      const total = files.reduce((a, [, n]) => a + n.size, 0);
-      let done = 0;
-      let doneFiles = 0;
+      if (choice) batchChoice.set(planId, choice);
+      const target = { sessionId: null, host: "mock", port: 22, username: "me" };
+      const dirs = new Map<string, number>();
       for (const [rel, n] of plan.items) {
-        const dst = plan.dest + "/" + rel;
-        if (n.dir) {
-          if (!to.nodes.has(dst)) to.put(dst, null);
-          continue;
-        }
-        if (to.nodes.has(dst) && !overwrite) {
-          doneFiles++;
-          continue;
-        }
-        // ~1.5 s per file at most, so progress is visible.
-        for (let step = 1; step <= 10; step++) {
-          if (stops.delete(planId)) return onEvent({ type: "done", error: null, detail: null, stopped: true });
-          await new Promise((r) => setTimeout(r, Math.min(150, 20 + n.size / 1e7)));
-          onEvent({ type: "progress", doneBytes: done + (n.size * step) / 10, totalBytes: total, doneFiles, files: files.length, current: dst });
-        }
-        to.put(dst, n.size);
-        done += n.size;
-        doneFiles++;
+        const dst = plan.dest.replace(/\/$/, "") + "/" + rel;
+        const parentDst = dst.slice(0, dst.lastIndexOf("/"));
+        const id = ++nextId;
+        if (n.dir) dirs.set(dst, id);
+        const from = plan.dir === "upload" ? local : remote;
+        const src = [...from.nodes.entries()].find(([, v]) => v === n)?.[0] ?? rel;
+        qItems.push({
+          id,
+          batch: planId,
+          target,
+          direction: plan.dir,
+          src,
+          dst,
+          isDir: n.dir,
+          size: n.dir ? 0 : n.size,
+          mtime: n.mtime,
+          perms: n.mode,
+          state: n.dir && (plan.dir === "upload" ? remote : local).nodes.has(dst) ? "done" : "queued",
+          doneBytes: 0,
+          error: null,
+          attempts: 0,
+          started: false,
+          choice: null,
+          parent: dirs.get(parentDst) ?? null,
+          writtenTo: null,
+          existing: null,
+        });
       }
-      onEvent({ type: "progress", doneBytes: total, totalBytes: total, doneFiles, files: files.length, current: "" });
-      onEvent({ type: "done", error: null, detail: null, stopped: false });
+      qLogLine(`Queued ${plan.dir} of ${plan.items.filter(([, n]) => !n.dir).length} files with me@mock`);
+      qChanged();
+      return plan.items.length;
+    },
+    queueSnapshot: async () => ({
+      items: qItems.map((i) => ({ ...i })),
+      settings: { ...qSettings },
+      log: [...qLog],
+    }),
+    queuePause: (ids) => {
+      for (const i of qItems) if (ids.includes(i.id) && (i.state === "queued" || i.state === "running")) i.state = "paused";
+      qChanged();
+    },
+    queueResume: (ids) => {
+      for (const i of qItems)
+        if (ids.includes(i.id) && (i.state === "paused" || i.state === "failed")) {
+          i.state = "queued";
+          i.attempts = 0;
+          i.error = null;
+        }
+      qChanged();
+    },
+    queueCancel: (ids) => {
+      qItems = qItems.filter((i) => !ids.includes(i.id) && !(i.parent !== null && ids.includes(i.parent) && !finished(i.state)));
+      qChanged();
+    },
+    queueClear: (states) => {
+      qItems = qItems.filter((i) => !states.includes(i.state));
+      qChanged();
+    },
+    queueAnswer: (id, choice, all) => {
+      const it = qItems.find((i) => i.id === id);
+      if (!it) return;
+      if (all) batchChoice.set(it.batch, choice);
+      for (const i of qItems)
+        if ((i.id === id || (all && i.batch === it.batch)) && i.state === "conflict") {
+          i.choice = choice;
+          i.state = "queued";
+          i.existing = null;
+        }
+      qChanged();
+    },
+    queueSettings: (s) => {
+      qSettings = { ...s };
+      qChanged();
+    },
+    onQueueChanged: (cb) => {
+      changedCbs.add(cb);
+      return () => changedCbs.delete(cb);
+    },
+    onQueueProgress: (cb) => {
+      progressCbs.add(cb);
+      return () => progressCbs.delete(cb);
     },
     opCancel: (opId) => stops.add(opId),
     onFileDrop: () => () => {},

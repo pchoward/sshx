@@ -76,3 +76,22 @@
 - Phase 3 has a deliberately small transfer engine: plan (expand folders, count bytes, find existing files), then run one file at a time with 256 KiB chunks. The FileZilla-style queue (parallel, retry, resume, pause, speed limit, persistence) is Phase 4 and will replace the runner, not the plan.
 - Existing files: the whole transfer asks once (Overwrite / Skip existing / Cancel). Per-file choices, "newer only" and resume come with the queue.
 - Delete on the local side deletes; it does not use the Recycle Bin / Trash. The confirmation says so. **Review:** moving to the Recycle Bin can be added (the `trash` crate is MIT) if you prefer.
+
+## D11 – Copy engine (Phase 4)
+
+- Requests per file: up to 64 in flight. Request size comes from the server's `limits@openssh.com` reply (OpenSSH says 255 KiB), else 32 KiB, the size every server must accept. **Compatibility mode** sends one request at a time for servers that misbehave with many in flight.
+- Writes are acknowledged in order, so everything below the last acknowledged offset is on the server. A resumed upload starts there (the queue keeps it per file). With no record of it (e.g. an older partial file) it starts 8 MiB before the end of the `.filepart`, which is more than can be unacknowledged at once, so a hole can't survive. Downloads write sequentially and resume at the partial file's size.
+- Partial files are named `<name>.filepart` next to the target and renamed over it when complete (`posix-rename@openssh.com` where available, otherwise remove + rename).
+- The speed limit is one token bucket shared by all transfers. It starts empty, so a limited transfer never bursts above the limit at the start.
+- **Benchmark caveat:** measured on loopback to the Docker server (no network latency), 1 GiB: sshx ≈ 370 MB/s up / 397 MB/s down vs OpenSSH 357 / 393. With 32 KiB requests it drops to ~72%, so the gain is from the request size. A real LAN adds latency, which pipelining is meant to hide; that is untested here. `bench/run.sh <MiB> <host> <port>` runs it against any server.
+- The dropped-connection tests use a small TCP proxy inside the test that cuts the link at 20 MiB, instead of toxiproxy (one less service to run in CI).
+
+## D12 – The queue (Phase 4)
+
+- One item per file or folder, grouped by the drag/F5 that created them. A folder must be created before anything in it starts. Limits: 3 at once in total, 2 per server.
+- Items belong to a **server** (session, host, port, user), not a tab. They run on any open connection to that server and hold it open while running. With no connection, items wait. **They do not connect on their own**: a saved queue continues once you open a session to that server. **Review:** auto-connecting saved sessions for waiting items is possible but would prompt for passwords unexpectedly.
+- Conflicts are asked per file, when the file's turn comes (other files keep going). The answer can apply to the rest of the same transfer. Folders that already exist are merged, never asked about.
+- Automatic retries only for network-type errors (timeouts, closed channel). Permission and disk errors fail right away so you see them.
+- The UI gets a "changed" event and fetches a snapshot of the whole queue (at most ~5 a second), plus progress events 4 times a second. The list shows the first 500 rows. That is fine for thousands of files; a queue of 100k files would need paging (not done).
+- Cancel deletes the partial file. Pause keeps it.
+

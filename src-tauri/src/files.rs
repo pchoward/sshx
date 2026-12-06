@@ -3,16 +3,14 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use sshx_core::fs::posix;
 use sshx_core::transfer::{self, Direction};
 use sshx_core::{DirSize, Error, local_fs};
 use tauri::State;
-use tauri::ipc::Channel;
 
-use crate::events::{Listing, LocalPlaces, PlanSummary, TransferEvent};
+use crate::events::{Listing, LocalPlaces, PlanSummary};
 use crate::state::{AppState, PlannedTransfer};
 
 #[derive(Debug, Serialize)]
@@ -193,7 +191,7 @@ pub async fn local_dir_size(state: St<'_>, path: String, op_id: String) -> Res<D
 // ---------------------------------------------------------------- transfers
 
 /// Expand folders and look for conflicts. The plan stays here under
-/// `plan_id` until `transfer_start` or `transfer_discard`.
+/// `plan_id` until `queue_add` or `transfer_discard`.
 #[tauri::command]
 pub async fn transfer_plan(
     state: St<'_>,
@@ -243,76 +241,6 @@ pub async fn transfer_plan(
 #[tauri::command]
 pub fn transfer_discard(state: St<'_>, plan_id: String) {
     state.plans.lock().unwrap().remove(&plan_id);
-}
-
-/// Run a planned transfer on its own SFTP channel. Progress and the result
-/// arrive on `on_event`; `op_cancel(plan_id)` stops it.
-#[tauri::command]
-pub fn transfer_start(
-    state: St<'_>,
-    plan_id: String,
-    overwrite: bool,
-    on_event: Channel<TransferEvent>,
-) -> Res<()> {
-    let planned = state
-        .plans
-        .lock()
-        .unwrap()
-        .remove(&plan_id)
-        .ok_or_else(|| "This transfer is no longer available".to_string())?;
-    let conn = state.conn(&planned.conn_id)?;
-    let st = state.inner().clone();
-    tauri::async_runtime::spawn(async move {
-        let op = st.start_op(&plan_id);
-        let res = async {
-            let sftp = conn.open_sftp_session().await?;
-            let mut last = Instant::now() - Duration::from_secs(1);
-            let r = transfer::run(
-                &sftp,
-                planned.direction,
-                &planned.plan,
-                overwrite,
-                &op.token,
-                |p| {
-                    // ~10 updates a second is plenty for a progress bar.
-                    if last.elapsed() >= Duration::from_millis(100) || p.done_bytes == p.total_bytes
-                    {
-                        last = Instant::now();
-                        let _ = on_event.send(TransferEvent::Progress(p.clone()));
-                    }
-                },
-            )
-            .await;
-            let _ = sftp.close().await;
-            r
-        }
-        .await;
-        let done = match res {
-            Ok(p) => {
-                let _ = on_event.send(TransferEvent::Progress(p));
-                TransferEvent::Done {
-                    error: None,
-                    detail: None,
-                    stopped: false,
-                }
-            }
-            Err(Error::Stopped) => TransferEvent::Done {
-                error: None,
-                detail: None,
-                stopped: true,
-            },
-            Err(e) => {
-                let c = CmdError::from(e);
-                TransferEvent::Done {
-                    error: Some(c.message),
-                    detail: Some(c.detail),
-                    stopped: false,
-                }
-            }
-        };
-        let _ = on_event.send(done);
-    });
-    Ok(())
 }
 
 /// Stop a long operation (delete, folder size, plan, transfer).

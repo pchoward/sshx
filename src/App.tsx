@@ -4,7 +4,8 @@ import { SessionTree } from "./components/SessionTree";
 import { StatusBar, TabBar, TabOverlay, Toolbar } from "./components/Chrome";
 import { TerminalView } from "./components/TerminalView";
 import { SftpView } from "./components/SftpView";
-import { ConfirmDialog, ConflictDialog, PromptDialog, SessionEditor } from "./components/Dialogs";
+import { ConfirmDialog, PromptDialog, SessionEditor } from "./components/Dialogs";
+import { QueuePanel } from "./components/QueuePanel";
 import { useDrag } from "./lib/drag";
 
 function useDark() {
@@ -92,6 +93,7 @@ export function App() {
           </div>
         </div>
       </div>
+      <QueuePanel />
       <StatusBar />
       {error && (
         <div className="toast" role="alert">
@@ -102,7 +104,6 @@ export function App() {
       {prompt && <PromptDialog key={prompt.id} prompt={prompt} />}
       <SessionEditor />
       <ConfirmDialog />
-      <ConflictDialog />
       <DragGhost />
     </div>
   );

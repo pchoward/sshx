@@ -227,23 +227,6 @@ pub struct LocalPlaces {
     pub separator: String,
 }
 
-/// Streamed to the UI while a transfer runs.
-#[derive(Debug, Clone, Serialize)]
-#[serde(
-    tag = "type",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase"
-)]
-pub enum TransferEvent {
-    Progress(sshx_core::transfer::Progress),
-    Done {
-        /// `None` = finished; otherwise the plain-language error.
-        error: Option<String>,
-        detail: Option<String>,
-        stopped: bool,
-    },
-}
-
 /// What a planned transfer will do, for the confirmation/conflict dialog.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]

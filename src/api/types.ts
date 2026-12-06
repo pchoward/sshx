@@ -192,17 +192,69 @@ export interface PlanSummary {
   skipped: string[];
 }
 
-export interface TransferProgress {
-  doneBytes: number;
-  totalBytes: number;
-  doneFiles: number;
-  files: number;
-  current: string;
+// ---- transfer queue (mirrors sshx_core::queue and src-tauri/src/queue.rs)
+
+export type ItemState = "queued" | "running" | "paused" | "conflict" | "failed" | "done" | "skipped";
+export type ConflictChoice = "overwrite" | "overwriteIfNewer" | "resume" | "rename" | "skip";
+
+export interface QueueTarget {
+  sessionId: Uuid | null;
+  host: string;
+  port: number;
+  username: string;
 }
 
-export type TransferEvent =
-  | ({ type: "progress" } & TransferProgress)
-  | { type: "done"; error: string | null; detail: string | null; stopped: boolean };
+export interface QueueItem {
+  id: number;
+  batch: string;
+  target: QueueTarget;
+  direction: Direction;
+  src: string;
+  dst: string;
+  isDir: boolean;
+  size: number;
+  mtime: number | null;
+  perms: number | null;
+  state: ItemState;
+  doneBytes: number;
+  error: CmdError | null;
+  attempts: number;
+  started: boolean;
+  choice: ConflictChoice | null;
+  parent: number | null;
+  writtenTo: string | null;
+  /** The file at the destination, while in "conflict". */
+  existing: { size: number; mtime: number | null } | null;
+}
+
+export interface QueueSettings {
+  maxRunning: number;
+  perConnection: number;
+  /** KiB/s; 0 = unlimited. */
+  speedLimitKib: number;
+  preserveMtime: boolean;
+  preservePerms: boolean;
+  /** One request at a time, for servers that mishandle pipelining. */
+  compatMode: boolean;
+  autoRetries: number;
+}
+
+export interface QueueLogLine {
+  time: number;
+  error: boolean;
+  text: string;
+}
+
+export interface QueueSnapshot {
+  items: QueueItem[];
+  settings: QueueSettings;
+  log: QueueLogLine[];
+}
+
+export interface QueueProgress {
+  items: { id: number; doneBytes: number; bps: number }[];
+  totalBps: number;
+}
 
 /** Errors from file commands. */
 export interface CmdError {

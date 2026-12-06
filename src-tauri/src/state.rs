@@ -89,6 +89,21 @@ impl AppState {
             .ok_or_else(|| "The connection is closed".to_string())
     }
 
+    /// A live connection to this server and user, if any.
+    pub fn conn_for_target(&self, t: &sshx_core::queue::Target) -> Option<String> {
+        self.conns
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|(_, e)| {
+                !e.conn.is_closed()
+                    && e.info.host == t.host
+                    && e.info.port == t.port
+                    && e.info.username == t.username
+            })
+            .map(|(id, _)| id.clone())
+    }
+
     /// Register a cancellable operation; dropped from the map by [`OpGuard`].
     pub fn start_op(self: &Arc<Self>, op_id: &str) -> OpGuard {
         let token = StopToken::new();
@@ -159,6 +174,15 @@ impl Lease {
             conn: e.conn.clone(),
             info: e.info.clone(),
         })
+    }
+}
+
+impl Lease {
+    /// A lease on any live connection to this server and user (for the
+    /// transfer queue, which outlives tabs and restarts).
+    pub fn for_target(state: &Arc<AppState>, t: &sshx_core::queue::Target) -> Option<Self> {
+        let id = state.conn_for_target(t)?;
+        Self::reuse(state, &id)
     }
 }
 

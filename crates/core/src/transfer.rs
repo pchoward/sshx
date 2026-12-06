@@ -1,14 +1,9 @@
-//! Recursive upload/download between the local disk and the server.
-//!
-//! Phase 3 scope: plan (expand folders, find conflicts) → copy with
-//! progress and stop. The queue, concurrency, resume and retry come in
-//! Phase 4 on top of these pieces.
+//! Planning a recursive upload/download: expand folders, find conflicts.
+//! Copying is [`crate::copy`]; the queue that runs plans is [`crate::queue`].
 
 use std::path::{Path, PathBuf};
 
-use russh_sftp::client::SftpSession;
 use serde::Serialize;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use crate::error::{Error, Result};
 use crate::fs::{FileKind, posix};
@@ -31,6 +26,9 @@ pub struct PlanItem {
     pub is_dir: bool,
     /// A file is already at `dst`.
     pub exists: bool,
+    /// Source modification time (seconds) and permission bits, for preserving.
+    pub mtime: Option<i64>,
+    pub perms: Option<u32>,
 }
 
 /// Everything a transfer will do, worked out before it starts.
@@ -59,17 +57,6 @@ impl Plan {
         }
         self.items.push(item);
     }
-}
-
-#[derive(Debug, Clone, Default, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Progress {
-    pub done_bytes: u64,
-    pub total_bytes: u64,
-    pub done_files: u64,
-    pub files: u64,
-    /// Source path of the file being copied.
-    pub current: String,
 }
 
 /// Upload local files/folders into the remote folder `dest_dir`.
@@ -112,6 +99,8 @@ pub async fn plan_upload(
                         size: 0,
                         is_dir: true,
                         exists: rfs.exists(&d).await?,
+                        mtime: e.mtime,
+                        perms: e.permissions,
                     });
                     let mut children = local_fs::list(s.clone()).await?;
                     children.sort_by(|a, b| b.name.cmp(&a.name)); // popped in name order
@@ -125,11 +114,13 @@ pub async fn plan_upload(
                         .map(|m| m.len())
                         .unwrap_or(e.size);
                     plan.push(PlanItem {
-                        src: e.path,
                         exists: rfs.exists(&d).await?,
                         dst: d,
                         size,
                         is_dir: false,
+                        mtime: e.mtime,
+                        perms: e.permissions,
+                        src: e.path,
                     });
                 }
                 _ => plan.skipped.push(e.path),
@@ -180,6 +171,8 @@ pub async fn plan_download(
                         size: 0,
                         is_dir: true,
                         exists,
+                        mtime: e.mtime,
+                        perms: e.permissions,
                     });
                     let mut children = rfs.list(&s).await?;
                     children.sort_by(|a, b| b.name.cmp(&a.name));
@@ -199,6 +192,8 @@ pub async fn plan_download(
                         size,
                         is_dir: false,
                         exists,
+                        mtime: e.mtime,
+                        perms: e.permissions,
                     });
                 }
                 _ => plan.skipped.push(s),
@@ -212,150 +207,4 @@ pub async fn plan_download(
 /// Folders first in discovery order (parents precede children), then files.
 fn order(plan: &mut Plan) {
     plan.items.sort_by_key(|i| !i.is_dir);
-}
-
-const CHUNK: usize = 256 * 1024;
-
-/// Copy everything in `plan`. Existing files are replaced when `overwrite`,
-/// otherwise skipped. Stops at the first error; a partly written file is
-/// removed. `progress` is called after every chunk.
-pub async fn run(
-    sftp: &SftpSession,
-    dir: Direction,
-    plan: &Plan,
-    overwrite: bool,
-    stop: &StopToken,
-    mut progress: impl FnMut(&Progress),
-) -> Result<Progress> {
-    let mut p = Progress {
-        total_bytes: plan.total_bytes,
-        files: plan.files,
-        ..Default::default()
-    };
-    let mut buf = vec![0u8; CHUNK];
-    for item in &plan.items {
-        stop.check()?;
-        if item.is_dir {
-            if !item.exists {
-                match dir {
-                    Direction::Upload => sftp
-                        .create_dir(item.dst.as_str())
-                        .await
-                        .map_err(|e| Error::fs_sftp("create the folder", &item.dst, e))?,
-                    Direction::Download => tokio::fs::create_dir(&item.dst)
-                        .await
-                        .map_err(|e| Error::fs_io("create the folder", Path::new(&item.dst), e))?,
-                }
-            }
-            continue;
-        }
-        p.current = item.src.clone();
-        if item.exists && !overwrite {
-            p.done_files += 1;
-            p.done_bytes += item.size;
-            progress(&p);
-            continue;
-        }
-        let res = match dir {
-            Direction::Upload => {
-                upload_file(sftp, item, &mut buf, &mut p, stop, &mut progress).await
-            }
-            Direction::Download => {
-                download_file(sftp, item, &mut buf, &mut p, stop, &mut progress).await
-            }
-        };
-        if let Err(e) = res {
-            // Don't leave a truncated file behind.
-            match dir {
-                Direction::Upload => {
-                    let _ = sftp.remove_file(item.dst.as_str()).await;
-                }
-                Direction::Download => {
-                    let _ = tokio::fs::remove_file(&item.dst).await;
-                }
-            }
-            return Err(e);
-        }
-        p.done_files += 1;
-        progress(&p);
-    }
-    Ok(p)
-}
-
-async fn upload_file(
-    sftp: &SftpSession,
-    item: &PlanItem,
-    buf: &mut [u8],
-    p: &mut Progress,
-    stop: &StopToken,
-    progress: &mut impl FnMut(&Progress),
-) -> Result<()> {
-    let src = Path::new(&item.src);
-    let mut local = tokio::fs::File::open(src)
-        .await
-        .map_err(|e| Error::fs_io("read", src, e))?;
-    let mut remote = sftp
-        .create(item.dst.as_str())
-        .await
-        .map_err(|e| Error::fs_sftp("write", &item.dst, e))?;
-    loop {
-        stop.check()?;
-        let n = local
-            .read(buf)
-            .await
-            .map_err(|e| Error::fs_io("read", src, e))?;
-        if n == 0 {
-            break;
-        }
-        remote
-            .write_all(&buf[..n])
-            .await
-            .map_err(|e| Error::fs_io("write", Path::new(&item.dst), e))?;
-        p.done_bytes += n as u64;
-        progress(p);
-    }
-    remote
-        .shutdown()
-        .await
-        .map_err(|e| Error::fs_io("write", Path::new(&item.dst), e))?;
-    Ok(())
-}
-
-async fn download_file(
-    sftp: &SftpSession,
-    item: &PlanItem,
-    buf: &mut [u8],
-    p: &mut Progress,
-    stop: &StopToken,
-    progress: &mut impl FnMut(&Progress),
-) -> Result<()> {
-    let dst = Path::new(&item.dst);
-    let mut remote = sftp
-        .open(item.src.as_str())
-        .await
-        .map_err(|e| Error::fs_sftp("read", &item.src, e))?;
-    let mut local = tokio::fs::File::create(dst)
-        .await
-        .map_err(|e| Error::fs_io("write", dst, e))?;
-    loop {
-        stop.check()?;
-        let n = remote
-            .read(buf)
-            .await
-            .map_err(|e| Error::fs_io("read", Path::new(&item.src), e))?;
-        if n == 0 {
-            break;
-        }
-        local
-            .write_all(&buf[..n])
-            .await
-            .map_err(|e| Error::fs_io("write", dst, e))?;
-        p.done_bytes += n as u64;
-        progress(p);
-    }
-    local
-        .flush()
-        .await
-        .map_err(|e| Error::fs_io("write", dst, e))?;
-    Ok(())
 }

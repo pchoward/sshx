@@ -1,11 +1,11 @@
 import { create } from "zustand";
 import { backend } from "../api/backend";
+import { onTransfersFinished, useQueue } from "./queue";
 import type {
   AppInfo,
   CmdError,
   ConnInfo,
   Direction,
-  PlanSummary,
   Prompt,
   PromptAnswer,
   SessionConfig,
@@ -14,7 +14,6 @@ import type {
   TabKind,
   TabState,
   TerminalSettings,
-  TransferProgress,
   TreeNode,
   Uuid,
 } from "../api/types";
@@ -58,28 +57,6 @@ export interface Tab {
   follow?: boolean;
 }
 
-export type TransferState = "planning" | "running" | "done" | "failed" | "stopped";
-
-export interface Transfer {
-  id: string;
-  tabId: string;
-  connId: string;
-  direction: Direction;
-  label: string;
-  destDir: string;
-  state: TransferState;
-  summary?: PlanSummary;
-  progress?: TransferProgress;
-  startedAt?: number;
-  error?: { message: string; detail: string };
-}
-
-/** A plan with existing files at the destination waits for the user. */
-export interface ConflictAsk {
-  transferId: string;
-  summary: PlanSummary;
-}
-
 export interface ConfirmRequest {
   title: string;
   message: string;
@@ -107,8 +84,6 @@ interface AppStore {
   sidebarCollapsed: boolean;
   findOpen: boolean;
   error: string | null;
-  transfers: Transfer[];
-  conflict: ConflictAsk | null;
   /** Bumped after changes to files, so the panes list again. */
   fsSeq: number;
 
@@ -154,11 +129,8 @@ interface AppStore {
   setFindOpen(open: boolean): void;
   setError(e: string | null): void;
 
-  /** Plan, ask about existing files if any, then run. */
+  /** Queue a copy on this tab's connection (folders are expanded first). */
   transfer(tabId: string, direction: Direction, sources: string[], destDir: string): Promise<void>;
-  resolveConflict(choice: "overwrite" | "skip" | "cancel"): void;
-  stopTransfer(id: string): void;
-  clearTransfers(tabId: string): void;
   bumpFs(): void;
 }
 
@@ -187,29 +159,6 @@ export const useApp = create<AppStore>((set, get) => {
   const patchTab = (id: string, patch: Partial<Tab>) =>
     set((s) => ({ tabs: s.tabs.map((t) => (t.id === id ? { ...t, ...patch } : t)) }));
 
-  const patchTransfer = (id: string, patch: Partial<Transfer>) =>
-    set((s) => ({ transfers: s.transfers.map((t) => (t.id === id ? { ...t, ...patch } : t)) }));
-
-  const runTransfer = async (id: string, overwrite: boolean) => {
-    patchTransfer(id, { state: "running", startedAt: Date.now() });
-    try {
-      await (await backend()).transferStart(id, overwrite, (ev) => {
-        if (ev.type === "progress") {
-          const { type: _t, ...progress } = ev;
-          patchTransfer(id, { progress });
-        } else {
-          patchTransfer(id, {
-            state: ev.stopped ? "stopped" : ev.error ? "failed" : "done",
-            error: ev.error ? { message: ev.error, detail: ev.detail ?? "" } : undefined,
-          });
-          get().bumpFs();
-        }
-      });
-    } catch (e) {
-      patchTransfer(id, { state: "failed", error: errInfo(e) });
-    }
-  };
-
   /** A live tab on the same connection target, to share its connection. */
   const liveConn = (sessionId?: Uuid) =>
     sessionId ? get().tabs.find((t) => t.sessionId === sessionId && t.state === "connected" && t.info)?.info?.connId : undefined;
@@ -230,12 +179,12 @@ export const useApp = create<AppStore>((set, get) => {
     sidebarCollapsed: false,
     findOpen: false,
     error: null,
-    transfers: [],
-    conflict: null,
     fsSeq: 0,
 
     async init() {
       const b = await backend();
+      onTransfersFinished(() => get().bumpFs());
+      useQueue.getState().init();
       b.onPrompt((p) => get().pushPrompt(p));
       b.onPromptClosed((id) => get().dropPrompt(id));
       try {
@@ -445,9 +394,6 @@ export const useApp = create<AppStore>((set, get) => {
         const unlinked = tabs.map((t) => (t.linkedTo === id ? { ...t, linkedTo: undefined, follow: false } : t));
         return { tabs: unlinked, activeTabId, prompts: s.prompts.filter((p) => p.tabId !== id) };
       });
-      // Stop this tab's transfers.
-      for (const tr of get().transfers) if (tr.tabId === id && (tr.state === "running" || tr.state === "planning")) get().stopTransfer(tr.id);
-      set((s) => ({ transfers: s.transfers.filter((tr) => tr.tabId !== id) }));
     },
 
     disconnect(id) {
@@ -517,47 +463,9 @@ export const useApp = create<AppStore>((set, get) => {
     setError: (error) => set({ error }),
 
     async transfer(tabId, direction, sources, destDir) {
-      const tab = get().tabs.find((t) => t.id === tabId);
-      const connId = tab?.info?.connId;
+      const connId = get().tabs.find((t) => t.id === tabId)?.info?.connId;
       if (!connId || !sources.length) return;
-      const id = uuid();
-      const name = sources.length === 1 ? `"${sources[0].split(/[\\/]/).filter(Boolean).pop()}"` : `${sources.length} items`;
-      const label = `${direction === "upload" ? "Upload" : "Download"} ${name} to ${destDir}`;
-      set((s) => ({ transfers: [...s.transfers, { id, tabId, connId, direction, label, destDir, state: "planning" }] }));
-      let summary: PlanSummary;
-      try {
-        summary = await (await backend()).transferPlan(connId, direction, sources, destDir, id);
-      } catch (e) {
-        const err = errInfo(e);
-        patchTransfer(id, err.message === "Stopped" ? { state: "stopped" } : { state: "failed", error: err });
-        return;
-      }
-      patchTransfer(id, { summary });
-      if (summary.conflicts > 0) set({ conflict: { transferId: id, summary } });
-      else runTransfer(id, false);
-    },
-
-    resolveConflict(choice) {
-      const c = get().conflict;
-      if (!c) return;
-      set({ conflict: null });
-      if (choice === "cancel") {
-        backend().then((b) => b.transferDiscard(c.transferId));
-        set((s) => ({ transfers: s.transfers.filter((t) => t.id !== c.transferId) }));
-      } else runTransfer(c.transferId, choice === "overwrite");
-    },
-
-    stopTransfer(id) {
-      const tr = get().transfers.find((t) => t.id === id);
-      if (!tr) return;
-      backend().then((b) => b.opCancel(id));
-      if (get().conflict?.transferId === id) get().resolveConflict("cancel");
-    },
-
-    clearTransfers(tabId) {
-      set((s) => ({
-        transfers: s.transfers.filter((t) => t.tabId !== tabId || t.state === "running" || t.state === "planning"),
-      }));
+      await useQueue.getState().add(connId, direction, sources, destDir);
     },
 
     bumpFs: () => set((s) => ({ fsSeq: s.fsSeq + 1 })),

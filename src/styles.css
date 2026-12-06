@@ -250,15 +250,38 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
 .pane-empty { position: absolute; top: 60px; left: 0; right: 0; text-align: center; color: var(--muted); pointer-events: none; }
 .pane-status { display: flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px; border-top: 1px solid var(--border); color: var(--muted); white-space: nowrap; overflow: hidden; }
 
-.transfers { max-height: 30%; overflow: auto; border-top: 1px solid var(--border); background: var(--bg2); }
-.transfers-head { display: flex; align-items: center; padding: 2px 8px; font-weight: 600; position: sticky; top: 0; background: var(--bg2); }
-.transfer { display: grid; grid-template-columns: minmax(160px, 2fr) 140px minmax(200px, 3fr) auto auto; gap: 10px; align-items: center; padding: 2px 8px; }
-.transfer pre { grid-column: 1 / -1; }
-.transfer-label, .transfer-status { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.transfer-status { color: var(--muted); font-variant-numeric: tabular-nums; }
-.transfer.failed .transfer-status { color: var(--danger); }
 .bar { height: 6px; background: var(--border); border-radius: 3px; overflow: hidden; }
 .bar > div { height: 100%; background: var(--accent); transition: width 0.1s linear; }
-.transfer.done .bar > div { background: var(--ok); }
-.transfer.failed .bar > div { background: var(--danger); }
-.transfer.stopped .bar > div { background: var(--muted); }
+
+/* transfer queue */
+.queue { display: flex; flex-direction: column; border-top: 1px solid var(--border); background: var(--bg2); flex: none; }
+.queue.open { height: 220px; resize: vertical; overflow: hidden; min-height: 90px; max-height: 70vh; }
+.queue-head { display: flex; align-items: center; gap: 8px; padding: 2px 8px; flex: none; }
+.queue-head .seg button { padding: 2px 10px; }
+.queue-summary { font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.queue-body { flex: 1; overflow: auto; min-height: 0; border-top: 1px solid var(--border); }
+.queue-empty { padding: 10px 12px; }
+.qrow { display: grid; grid-template-columns: 20px minmax(180px, 3fr) 72px minmax(80px, 1fr) minmax(160px, 2fr) auto; gap: 10px; align-items: center; padding: 2px 8px; }
+.qrow:nth-child(even) { background: var(--bg); }
+.qrow pre { grid-column: 1 / -1; }
+.qrow.preparing { grid-template-columns: 20px minmax(180px, 3fr) minmax(160px, 2fr) auto; }
+.qname { display: flex; gap: 8px; min-width: 0; align-items: baseline; }
+.qfile { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: none; max-width: 60%; }
+.qpath, .qstatus { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.qsize { text-align: right; font-variant-numeric: tabular-nums; }
+.qstatus { color: var(--muted); font-variant-numeric: tabular-nums; }
+.qactions { display: flex; gap: 6px; }
+.qdir { display: flex; color: var(--muted); }
+.qrow.failed .qstatus { color: var(--danger); }
+.qrow.conflict .qstatus { color: var(--warn, #b7791f); }
+.qrow.done .bar > div { background: var(--ok); }
+.qrow.failed .bar > div { background: var(--danger); }
+.qrow.paused .bar > div, .qrow.skipped .bar > div { background: var(--muted); }
+.queue-log { padding: 4px 10px; font-family: var(--mono, monospace); font-size: 12px; }
+.queue-log .err { color: var(--danger); }
+.conflict-table { border-collapse: collapse; margin: 8px 0 12px; }
+.conflict-table th { text-align: left; padding: 2px 16px 2px 0; font-weight: 600; }
+.conflict-table td { padding: 2px 16px 2px 0; font-variant-numeric: tabular-nums; }
+.choices { display: flex; flex-direction: column; gap: 2px; }
+.choices .check { margin: 0; gap: 6px; }
+.choices .check .muted { margin-left: 4px; }

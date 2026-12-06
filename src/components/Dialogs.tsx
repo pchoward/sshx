@@ -373,31 +373,3 @@ function Check({ label, checked, onChange }: { label: string; checked: boolean; 
     </label>
   );
 }
-
-// ---------------------------------------------------------------- transfer conflicts
-
-export function ConflictDialog() {
-  const c = useApp((s) => s.conflict);
-  if (!c) return null;
-  const a = useApp.getState();
-  const { summary: sm } = c;
-  const more = sm.conflicts - sm.conflictExamples.length;
-  return (
-    <Modal
-      title="Some files already exist"
-      onClose={() => a.resolveConflict("cancel")}
-      footer={
-        <>
-          <button onClick={() => a.resolveConflict("cancel")}>Cancel</button>
-          <button onClick={() => a.resolveConflict("skip")}>Skip existing</button>
-          <button className="primary" autoFocus onClick={() => a.resolveConflict("overwrite")}>Overwrite</button>
-        </>
-      }
-    >
-      <p>
-        {sm.conflicts === 1 ? "1 file" : `${sm.conflicts} files`} of {sm.files} already exist at the destination.
-      </p>
-      <pre className="detail">{sm.conflictExamples.join("\n") + (more > 0 ? `\n… ${more} more` : "")}</pre>
-    </Modal>
-  );
-}
