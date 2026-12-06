@@ -1,5 +1,9 @@
 # Changelog
 
+## Phase 6 – In progress
+
+- Added the core OpenSSH config importer for literal host aliases, including identity paths and saved-session jump chains. Fixture tests cover parsing, route resolution, and invalid jump routes.
+
 ## Phase 5 – Power features (2026-12-06)
 ### Connections
 - **Jump hosts (ProxyJump):** a session can reach its server through another saved session, which can itself use a jump host (chains up to 8; loops are refused). Every hop checks its own host key and logs in with its own saved settings and keychain secrets. The status bar shows the route (e.g. "via bastion").
