@@ -9,6 +9,7 @@ pub mod cwd;
 pub mod error;
 pub mod fs;
 pub mod hostkey;
+pub mod import;
 pub mod known_hosts;
 pub mod local_fs;
 pub mod logger;

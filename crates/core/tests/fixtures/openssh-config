@@ -1,0 +1,19 @@
+User deploy
+
+Host bastion
+    HostName bastion.example.com
+    Port=2200
+
+Host web web-alt
+    HostName = web.internal
+    IdentityFile "~/.ssh/web key"
+    ProxyJump bastion,ops@relay.example.com:2222
+
+Host web
+    HostName ignored.internal
+
+Host *.internal
+    Port 2022
+
+Match all
+    Port 9999
