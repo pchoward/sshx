@@ -6,6 +6,8 @@ import { backend } from "../api/backend";
 import type { FileEntry, LocalPlaces } from "../api/types";
 import { PermissionsDialog } from "./PermissionsDialog";
 import { SyncDialog } from "./SyncDialog";
+import { useQueue } from "../store/queue";
+import { useWatches } from "../store/watches";
 import { rememberRemotePath, useApp, type Tab } from "../store/app";
 import { useDrag } from "../lib/drag";
 import { baseName, isDirLike, joinPath } from "../lib/files";
@@ -136,6 +138,18 @@ export function SftpView({ tab, active }: { tab: Tab; active: boolean }) {
 
   const upload = (paths: string[], dir = remotePath) => a.transfer(tab.id, "upload", paths, dir);
   const download = (paths: string[], dir = localPath) => a.transfer(tab.id, "download", paths, dir);
+  const edit = {
+    label: "Edit (F4)",
+    run: (_ps: string[], es: FileEntry[]) => es.filter((e) => !isDirLike(e)).forEach((e) => a.openEditor(tab.id, e.path)),
+  };
+  const openExternal = async (path: string) => {
+    const err = await useWatches.getState().open(connId!, path);
+    if (err) a.setError(err);
+    else {
+      useQueue.getState().setTab("editing");
+      useQueue.getState().setOpen(true);
+    }
+  };
   const downloadTo = async (paths: string[]) => {
     const dir = await (await backend()).pickFolder("Download to");
     if (dir) download(paths, dir);
@@ -267,7 +281,13 @@ export function SftpView({ tab, active }: { tab: Tab; active: boolean }) {
             onFocus={() => setFocus("remote")}
             onSwitchPane={commander ? () => setFocus("local") : undefined}
             send={commander ? { label: "Download", run: (ps) => download(ps) } : { label: "Download to…", run: downloadTo }}
+            edit={edit}
             actions={[
+              edit,
+              {
+                label: "Edit in external editor",
+                run: (_ps: string[], es: FileEntry[]) => es.filter((e) => !isDirLike(e)).forEach((e) => openExternal(e.path)),
+              },
               ...(commander ? [{ label: "Download to…", run: downloadTo }] : []),
               { label: "Permissions…", run: (_ps: string[], es: FileEntry[]) => es.length && setPerms(es) },
               {

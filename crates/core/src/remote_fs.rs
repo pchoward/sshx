@@ -10,11 +10,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use futures::future::join_all;
 use russh_sftp::client::RawSftpSession;
-use russh_sftp::protocol::{FileAttributes, StatusCode};
+use russh_sftp::protocol::{FileAttributes, OpenFlags, StatusCode};
 
 use crate::error::{Error, Result};
 use crate::fs::{DirSize, FileEntry, FileKind, parse_longname_owner, posix};
 
+/// Read/write request size for whole-file access (every server accepts 32 KiB).
+const IO_CHUNK: u32 = 32 * 1024;
 const S_IFMT: u32 = 0o170000;
 const S_IFDIR: u32 = 0o040000;
 const S_IFREG: u32 = 0o100000;
@@ -187,6 +189,100 @@ impl RemoteFs {
             .rename(from, to)
             .await
             .map_err(|e| Error::fs_sftp("rename", from, e))?;
+        Ok(())
+    }
+
+    /// Whole file into memory, for the editor. Refuses files over `max`
+    /// bytes (checked before and while reading).
+    pub async fn read_file(&self, path: &str, max: u64) -> Result<Vec<u8>> {
+        let err = |e| Error::fs_sftp("open", path, e);
+        let handle = self
+            .raw
+            .open(path, OpenFlags::READ, FileAttributes::empty())
+            .await
+            .map_err(err)?
+            .handle;
+        let result = async {
+            let size = self
+                .raw
+                .fstat(handle.clone())
+                .await
+                .map_err(err)?
+                .attrs
+                .size;
+            if size.is_some_and(|s| s > max) {
+                return Err(Error::too_large(path, max));
+            }
+            let mut out = Vec::with_capacity(size.unwrap_or(0) as usize);
+            loop {
+                match self
+                    .raw
+                    .read(handle.clone(), out.len() as u64, IO_CHUNK)
+                    .await
+                {
+                    Ok(d) if d.data.is_empty() => break,
+                    Ok(d) => out.extend_from_slice(&d.data),
+                    Err(russh_sftp::client::error::Error::Status(s))
+                        if s.status_code == StatusCode::Eof =>
+                    {
+                        break;
+                    }
+                    Err(e) => return Err(Error::fs_sftp("read", path, e)),
+                }
+                if out.len() as u64 > max {
+                    return Err(Error::too_large(path, max));
+                }
+            }
+            Ok(out)
+        }
+        .await;
+        let _ = self.raw.close(handle.clone()).await;
+        result
+    }
+
+    /// Replaces a file's contents in place (open with truncate), so its
+    /// owner, group and permissions stay as they were. Creates it if missing.
+    pub async fn write_file(&self, path: &str, data: &[u8]) -> Result<()> {
+        let flags = OpenFlags::WRITE | OpenFlags::CREATE | OpenFlags::TRUNCATE;
+        self.write_with(path, data, flags, FileAttributes::empty())
+            .await
+    }
+
+    /// Creates a new file readable only by the user (mode 600); fails if
+    /// the name exists, so a planted file or link in `/tmp` is never used.
+    pub async fn create_private(&self, path: &str, data: &[u8]) -> Result<()> {
+        let attrs = FileAttributes {
+            permissions: Some(0o600),
+            ..FileAttributes::empty()
+        };
+        let flags = OpenFlags::WRITE | OpenFlags::CREATE | OpenFlags::EXCLUDE;
+        self.write_with(path, data, flags, attrs).await
+    }
+
+    async fn write_with(
+        &self,
+        path: &str,
+        data: &[u8],
+        flags: OpenFlags,
+        attrs: FileAttributes,
+    ) -> Result<()> {
+        let handle = self
+            .raw
+            .open(path, flags, attrs)
+            .await
+            .map_err(|e| Error::fs_sftp("save", path, e))?
+            .handle;
+        let mut result = Ok(());
+        for (i, chunk) in data.chunks(IO_CHUNK as usize).enumerate() {
+            let at = (i * IO_CHUNK as usize) as u64;
+            if let Err(e) = self.raw.write(handle.clone(), at, chunk.to_vec()).await {
+                result = Err(Error::fs_sftp("save", path, e));
+                break;
+            }
+        }
+        let closed = self.raw.close(handle.clone()).await;
+        result?;
+        closed.map_err(|e| Error::fs_sftp("save", path, e))?;
         Ok(())
     }
 

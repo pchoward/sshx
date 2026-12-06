@@ -20,6 +20,7 @@ pub mod secrets;
 pub mod sessions;
 pub mod shell;
 pub mod sync;
+pub mod text;
 pub mod transfer;
 pub mod tunnel;
 

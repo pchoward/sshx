@@ -164,7 +164,8 @@ export type PromptAnswer =
   | { kind: "responses"; values: string[] }
   | { kind: "ack" };
 
-export type TabKind = "terminal" | "sftp";
+/** `editor` tabs are UI-only: they use a connection that a terminal or file browser opened. */
+export type TabKind = "terminal" | "sftp" | "editor";
 
 export interface ConnectRequest {
   tabId: string;
@@ -310,6 +311,40 @@ export interface QueueProgress {
 export interface CmdError {
   message: string;
   detail: string;
+  /** `denied`: permission denied (sudo may help); `changed`: the file changed on the server. */
+  code?: "denied" | "changed";
+}
+
+// ---- editing remote files ----
+/** What a file looked like on the server (for "changed since you opened it"). */
+export interface Stamp {
+  size: number;
+  mtime: number | null;
+}
+export interface EditFile {
+  /** Real path (links resolved). */
+  path: string;
+  text: string;
+  bom: boolean;
+  stamp: Stamp;
+}
+export interface SudoStage {
+  tmp: string;
+  /** Line to type into a terminal (ends with Enter). */
+  command: string;
+}
+export type WatchState = "watching" | "uploading" | "conflict" | "error";
+/** A remote file open in an external editor. */
+export interface WatchView {
+  id: string;
+  connId: string;
+  server: string;
+  remote: string;
+  local: string;
+  state: WatchState;
+  message: string | null;
+  uploads: number;
+  lastUpload: number | null;
 }
 
 // ---- port forwarding ----

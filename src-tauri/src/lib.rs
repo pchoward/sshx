@@ -1,6 +1,7 @@
 //! sshx desktop app: Tauri commands over `sshx-core`.
 
 mod commands;
+mod edit;
 mod events;
 mod files;
 mod prompts;
@@ -33,6 +34,8 @@ pub fn run() {
             let broker = Arc::new(prompts::PromptBroker::new(app.handle().clone()));
             let state = Arc::new(state::AppState::new(data_dir, broker));
             state.tunnels.set_app(app.handle().clone());
+            state.watches.set_app(app.handle().clone());
+            edit::clean_edit_dir(&state.data_dir);
             app.manage(queue::QueueManager::start(
                 app.handle().clone(),
                 state.clone(),
@@ -77,6 +80,17 @@ pub fn run() {
             queue::queue_answer,
             queue::queue_settings,
             files::op_cancel,
+            edit::edit_open,
+            edit::edit_save,
+            edit::edit_stat,
+            edit::edit_stage_sudo,
+            edit::edit_stage_discard,
+            edit::edit_external,
+            edit::edit_watch_list,
+            edit::edit_watch_stop,
+            edit::edit_watch_resolve,
+            edit::edit_hold,
+            edit::edit_release,
             sync::sync_plan,
             sync::sync_apply,
             sync::sync_discard,

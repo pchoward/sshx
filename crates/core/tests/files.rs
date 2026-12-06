@@ -584,3 +584,56 @@ async fn sync_compare_walks_both_sides() {
     assert_eq!(r.same, 1);
     fs.remove(&d, &stop).await.unwrap();
 }
+
+#[tokio::test]
+async fn edit_read_and_write_in_place() {
+    if server_missing(MODERN).await {
+        return;
+    }
+    let c = connect(MODERN).await;
+    let fs = c.browse().await.unwrap();
+    let d = scratch(&fs).await;
+    let f = format!("{d}/conf.txt");
+    // Larger than one request, odd mode: both must survive a save.
+    let body: String = (0..5000).map(|i| format!("line {i} é\n")).collect();
+    fs.write_file(&f, body.as_bytes()).await.unwrap();
+    c.exec(&format!("chmod 640 {f}")).await.unwrap();
+    let got = fs.read_file(&f, text::MAX_EDIT_BYTES).await.unwrap();
+    assert_eq!(got, body.as_bytes());
+    let t = text::decode(&got).unwrap();
+    assert_eq!(t.text, body);
+
+    // Shorter content: truncated, mode unchanged.
+    fs.write_file(&f, b"short\n").await.unwrap();
+    assert_eq!(fs.read_file(&f, 100).await.unwrap(), b"short\n");
+    assert_eq!(fs.stat(&f).await.unwrap().permissions, Some(0o640));
+
+    // Size limit, binary refusal, permission denied.
+    let e = fs.read_file(&f, 3).await.unwrap_err();
+    assert!(e.to_string().contains("larger"), "{e}");
+    let e = fs
+        .write_file("/etc/sshx-e2e-denied", b"x")
+        .await
+        .unwrap_err();
+    assert!(e.is_permission_denied(), "{e:?}");
+    let e = fs.read_file("/etc/shadow", 1_000_000).await.unwrap_err();
+    assert!(e.is_permission_denied(), "{e:?}");
+    let bin = fs.read_file("/bin/sh", 50_000_000).await.unwrap();
+    assert_eq!(text::decode(&bin), Err(text::NotText::Binary));
+}
+
+#[tokio::test]
+async fn private_staging_file() {
+    if server_missing(MODERN).await {
+        return;
+    }
+    let c = connect(MODERN).await;
+    let fs = c.browse().await.unwrap();
+    let d = scratch(&fs).await;
+    let f = format!("{d}/stage");
+    fs.create_private(&f, b"secret-ish").await.unwrap();
+    assert_eq!(fs.stat(&f).await.unwrap().permissions, Some(0o600));
+    // Never reuses an existing name.
+    assert!(fs.create_private(&f, b"x").await.is_err());
+    assert_eq!(fs.read_file(&f, 100).await.unwrap(), b"secret-ish");
+}

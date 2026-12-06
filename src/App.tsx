@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { EditorView } from "./components/EditorView";
 import { useApp } from "./store/app";
 import { SessionTree } from "./components/SessionTree";
 import { StatusBar, TabBar, TabOverlay, Toolbar } from "./components/Chrome";
@@ -85,7 +86,9 @@ export function App() {
             )}
             {tabs.map((t) => (
               <div key={t.id} className="pane" style={{ display: t.id === activeId ? "flex" : "none" }}>
-                {t.kind === "sftp" ? (
+                {t.kind === "editor" ? (
+                  <EditorView tab={t} active={t.id === activeId} dark={dark} />
+                ) : t.kind === "sftp" ? (
                   <SftpView tab={t} active={t.id === activeId} />
                 ) : (
                   <TerminalView tab={t} active={t.id === activeId} dark={dark} />

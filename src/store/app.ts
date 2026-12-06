@@ -59,6 +59,10 @@ export interface Tab {
   follow?: boolean;
   /** Auto-reconnect after a dropped connection: next attempt and when. */
   retry?: { attempt: number; at: number };
+  /** Editor: the remote file. */
+  edit?: { connId: string; path: string };
+  /** Editor: unsaved changes. */
+  dirty?: boolean;
 }
 
 /** Terminals that broadcast typing reaches: connected terminal tabs. */
@@ -152,7 +156,11 @@ interface AppStore {
   setFollow(tabId: string, on: boolean): void;
   connectSelected(): void;
   quickConnect(host: string, port: number, username: string): void;
-  closeTab(id: string): void;
+  /** Closes at once unless an editor has unsaved changes (then asks; `force` skips that). */
+  closeTab(id: string, force?: boolean): void;
+  /** Open a remote file in an editor tab on the connection of tab `fromTabId`. */
+  openEditor(fromTabId: string, path: string): void;
+  setDirty(id: string, dirty: boolean): void;
   /** Disconnect but keep the tab (for Reconnect). */
   disconnect(id: string): void;
   activateTab(id: string): void;
@@ -396,6 +404,34 @@ export const useApp = create<AppStore>((set, get) => {
       });
     },
 
+    openEditor(fromTabId, path) {
+      const from = get().tabs.find((t) => t.id === fromTabId);
+      if (!from?.info) return;
+      const connId = from.info.connId;
+      const open = get().tabs.find((t) => t.kind === "editor" && t.edit?.connId === connId && t.edit.path === path);
+      if (open) return set({ activeTabId: open.id });
+      const t: Tab = {
+        id: uuid(),
+        kind: "editor",
+        title: path.split("/").pop() || path,
+        sessionId: from.sessionId,
+        quick: from.quick,
+        terminal: from.terminal,
+        state: "connected",
+        info: from.info,
+        logPath: null,
+        connectSeq: 1,
+        // The terminal a sudo save types into (if it's on the same connection).
+        linkedTo: from.kind === "terminal" ? from.id : from.linkedTo,
+        edit: { connId, path },
+      };
+      set((s) => ({ tabs: [...s.tabs, t], activeTabId: t.id }));
+    },
+
+    setDirty: (id, dirty) => {
+      if (get().tabs.find((t) => t.id === id)?.dirty !== dirty) patchTab(id, { dirty });
+    },
+
     openTerminalHere(tabId, dir) {
       const t = get().tabs.find((x) => x.id === tabId);
       if (!t?.info) return;
@@ -432,7 +468,23 @@ export const useApp = create<AppStore>((set, get) => {
       });
     },
 
-    closeTab(id) {
+    closeTab(id, force) {
+      const tab = get().tabs.find((t) => t.id === id);
+      if (tab?.kind === "editor") {
+        if (tab.dirty && !force) {
+          set({ activeTabId: id });
+          get().askConfirm({
+            title: "Unsaved changes",
+            message: `Close ${tab.title} without saving?`,
+            detail: "Your changes will be lost.",
+            confirmLabel: "Close without saving",
+            danger: true,
+            onConfirm: () => get().closeTab(id, true),
+          });
+          return;
+        }
+        backend().then((b) => b.editRelease(id));
+      }
       stopTimer(id);
       lastPaths.delete(id);
       backend().then((b) => b.termClose(id));

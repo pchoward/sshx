@@ -70,6 +70,8 @@ interface Props {
   send?: PaneAction;
   /** Extra context-menu entries (e.g. "Download to…", "Open terminal here"). */
   actions?: PaneAction[];
+  /** F4: edit the selected files. */
+  edit?: PaneAction;
   onDropFiles: (drag: FilesDrag, targetSide: Side, dir: string) => void;
   onPathChange?: (path: string) => void;
   /** External navigation (follow terminal, Ctrl+Alt+S); seq makes repeats count. */
@@ -369,6 +371,10 @@ export function FilePane(p: Props) {
     if (k === "Delete") return handled(), askDelete();
     if (k === "F5" && p.send && selPaths.length) return handled(), p.send.run(selPaths, selEntries);
     if (k === "F7") return handled(), setCreating(true);
+    if (k === "F4" && p.edit) {
+      const files = selEntries.filter((x) => !isDirLike(x));
+      return handled(), files.length && p.edit.run(files.map((x) => x.path), files);
+    }
     if (k === "Tab" && p.onSwitchPane && !e.ctrlKey) return handled(), p.onSwitchPane();
     if ((e.ctrlKey || e.metaKey) && e.code === "KeyA") return handled(), setSelected(new Set(order));
     if ((e.ctrlKey || e.metaKey) && e.code === "KeyR") return handled(), refresh();

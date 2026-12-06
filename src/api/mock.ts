@@ -5,6 +5,7 @@ import type { Backend } from "./backend";
 import type {
   ForwardSpec,
   TunnelView,
+  WatchView,
   Uuid,
   SyncAction,
   Direction,
@@ -624,7 +625,106 @@ export function mockBackend(): Backend {
       tunnelCbs.add(cb);
       return () => tunnelCbs.delete(cb);
     },
+
+    // Editing: text lives in `texts` (sample text otherwise); /etc and /root are root's.
+    editOpen: async (_c, path) => {
+      const n = remote.nodes.get(path);
+      if (!n || n.dir) throw { message: `No such file or directory: ${path}`, detail: "" };
+      if (/\.(gz|iso|jpg|pdf|xlsx)$/.test(path)) throw { message: "This looks like a binary file, not text", detail: "" };
+      if (!texts.has(path)) texts.set(path, sampleText(path, n.size));
+      return { path, text: texts.get(path)!, bom: false, stamp: { size: n.size, mtime: n.mtime } };
+    },
+    editSave: async (_c, path, text, _bom, expect) => {
+      await sleep(150);
+      const n = remote.nodes.get(path);
+      if (n && expect && (n.size !== expect.size || n.mtime !== expect.mtime))
+        throw { message: "The file was changed on the server after you opened it", detail: "", code: "changed" };
+      if (/^\/(etc|root)\//.test(path)) throw { message: `Permission denied: ${path}`, detail: "", code: "denied" };
+      return mockWrite(path, text);
+    },
+    editStat: async (_c, path) => {
+      const n = remote.nodes.get(path);
+      return n ? { size: n.size, mtime: n.mtime } : null;
+    },
+    editStageSudo: async (_c, path, text) => {
+      const tmp = `/tmp/sshx-edit-${Math.random().toString(16).slice(2, 10)}`;
+      remote.put(tmp, text.length);
+      // The "terminal" finishes the copy a moment later.
+      setTimeout(() => {
+        mockWrite(path, text);
+        remote.remove(tmp);
+      }, 2500);
+      return { tmp, command: ` sudo cp -- '${tmp}' '${path}'; rm -f -- '${tmp}'\n` };
+    },
+    editStageDiscard: async (_c, tmp) => remote.remove(tmp),
+    editExternal: async (connId, path) => {
+      const w: WatchView = {
+        id: `w${++watchSeq}`,
+        connId,
+        server: connLabels.get(connId) ?? "user@server",
+        remote: path,
+        local: `/home/me/.local/share/sshx/edit/w${watchSeq}/${path.split("/").pop()}`,
+        state: "watching",
+        message: null,
+        uploads: 0,
+        lastUpload: null,
+      };
+      watches.push(w);
+      wChanged();
+      // Pretend the user saves in their editor twice.
+      for (const ms of [3000, 8000])
+        setTimeout(() => {
+          if (!watches.includes(w)) return;
+          w.uploads += 1;
+          w.lastUpload = Math.floor(Date.now() / 1000);
+          wChanged();
+        }, ms);
+      return w;
+    },
+    editWatchList: async () => watches.map((w) => ({ ...w })),
+    editWatchStop: async (id) => {
+      watches = watches.filter((w) => w.id !== id);
+      wChanged();
+    },
+    editWatchResolve: async (id) => {
+      const w = watches.find((x) => x.id === id);
+      if (w) Object.assign(w, { state: "watching", message: null });
+      wChanged();
+    },
+    onWatchesChanged: (cb) => {
+      watchCbs.add(cb);
+      return () => watchCbs.delete(cb);
+    },
+    editHold: async () => true,
+    editRelease: () => {},
   };
+
+  function mockWrite(path: string, text: string) {
+    texts.set(path, text);
+    const size = new TextEncoder().encode(text).length;
+    if (!remote.nodes.has(path)) remote.put(path, size);
+    const n = remote.nodes.get(path)!;
+    n.size = size;
+    n.mtime = Math.floor(Date.now() / 1000);
+    return { size: n.size, mtime: n.mtime };
+  }
+}
+
+const texts = new Map<string, string>();
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+let watches: WatchView[] = [];
+let watchSeq = 0;
+const watchCbs = new Set<() => void>();
+const wChanged = () => watchCbs.forEach((cb) => cb());
+
+function sampleText(path: string, size: number): string {
+  if (path.endsWith(".go")) return 'package main\n\nimport "fmt"\n\nfunc main() {\n\tfmt.Println("hello from sshx")\n}\n';
+  if (path.endsWith(".md")) return "# API\n\nRun `go run .` and open http://localhost:8080.\n";
+  if (path.endsWith(".sh")) return '#!/bin/sh\nset -eu\necho "deploying $(git rev-parse --short HEAD)"\nrsync -a dist/ web01:/srv/www/\n';
+  if (path === "/etc/hostname") return "demo\n";
+  const lines = [];
+  for (let i = 0; lines.join("\n").length < Math.min(size, 20000); i++) lines.push(`${new Date(1.7e12 + i * 6e4).toISOString()} demo sshd[${1000 + i}]: line ${i}`);
+  return lines.join("\n") + "\n";
 }
 
 // ---- mock tunnels: ports below 1024 on this computer fail like a real bind would ----

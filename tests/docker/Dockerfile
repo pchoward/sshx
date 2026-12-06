@@ -17,6 +17,8 @@ COPY keys/authorized_keys /home/tester/.ssh/authorized_keys
 RUN chown -R tester:tester /home/tester/.ssh && chmod 700 /home/tester/.ssh && chmod 600 /home/tester/.ssh/authorized_keys \
  && printf 'JBSWY3DPEHPK3PXP\n" TOTP_AUTH\n" WINDOW_SIZE 17\n' > /home/mfauser/.google_authenticator \
  && chown mfauser:mfauser /home/mfauser/.google_authenticator && chmod 400 /home/mfauser/.google_authenticator
+# Root-owned file for the E2E sudo save (tester can read, not write).
+RUN mkdir -p /srv/rootedit && printf 'setting=1\n' > /srv/rootedit/app.conf && chmod 644 /srv/rootedit/app.conf
 # Read-only listing fixtures for the SFTP tests.
 RUN mkdir -p /srv/fixtures/sub /srv/fixtures/locked \
  && printf 'hello\n' > /srv/fixtures/hello.txt \

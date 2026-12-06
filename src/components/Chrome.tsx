@@ -157,11 +157,13 @@ export function TabBar() {
             startDrag(e, t.id, t.title);
           }}
           onClick={() => consumeDragClick()}
-          title={`${t.title} — ${t.kind === "sftp" ? "files, " : ""}${stateLabel[t.state]}`}
+          title={t.kind === "editor" ? `${t.edit?.path}${t.dirty ? " (unsaved)" : ""}` : `${t.title} — ${t.kind === "sftp" ? "files, " : ""}${stateLabel[t.state]}`}
         >
           <span className={`dot ${t.state}`} />
           {t.kind === "sftp" && <span className="tab-kind" aria-label="File browser"><IconFiles /></span>}
+          {t.kind === "editor" && <span className="tab-kind" aria-label="Editor">✎</span>}
           <span className="tab-title">{t.title}</span>
+          {t.dirty && <span className="tab-dirty" title="Unsaved changes">●</span>}
           {t.logPath && <span className="rec" title={`Logging to ${t.logPath}`}>●</span>}
           <button className="tab-close" title="Close" onPointerDown={(e) => e.stopPropagation()} onClick={() => a.closeTab(t.id)}>×</button>
         </div>

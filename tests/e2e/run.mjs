@@ -615,6 +615,97 @@ try {
     await js(`document.querySelectorAll('.tab-close').forEach(b=>b.click())`);
     await sleep(500);
   });
+
+  await test("editor: save, conflict on a server change, sudo save, external editor uploads", async () => {
+    const stamp = Date.now().toString(36);
+    const name = `e2e-edit-${stamp}.txt`;
+    const file = `/tmp/${name}`;
+    const ed = ".pane[style*=flex] [data-testid=editor]";
+    const editorText = () => js(`const e=document.querySelector(arguments[0]);return e&&e.sshxEditor?e.sshxEditor.getValue():null`, ed);
+    const setEditorText = (t) => js(`document.querySelector(arguments[0]).sshxEditor.setValue(arguments[1])`, ed, t);
+    const banner = () => js(`const b=document.querySelector('.pane[style*=flex] [data-testid=editor-banner]');return b?b.dataset.kind:null`);
+    const typeVisible = async (s) => type(await one(".pane[style*=flex] .xterm-helper-textarea"), s);
+    const activate = (title) =>
+      js(
+        `const t=[...document.querySelectorAll('.tab')].find(t=>t.querySelector('.tab-title').innerText===arguments[0]);
+         t.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,button:0}));
+         window.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,button:0}))`,
+        title,
+      );
+
+    await openSession("kc-save");
+    await waitConnected();
+    await sleep(300);
+    const termTitle = await textOf(".tab.active .tab-title");
+    await typeVisible(`printf 'one\\ntwo\\n' > ${file}\n`);
+    await sleep(500);
+    await ctrlAltS();
+    await waitFor("file browser", async () => !!(await panePath("remote")));
+    await goPath("remote", "/tmp");
+    await waitRows("remote", "test file", (n) => n.includes(name));
+    await selectRow("remote", name);
+    await key("remote", "F4");
+    await waitFor("editor shows the file", async () => (await editorText()) === "one\ntwo\n", 20000);
+
+    // Edit and save.
+    await setEditorText("one\ntwo\nthree\n");
+    await waitFor("unsaved mark", async () => !!(await $(".tab.active .tab-dirty")).length);
+    await shot("14-editor");
+    await js(`document.querySelector('.pane[style*=flex] [data-testid=editor-save]').click()`);
+    await waitFor("saved", async () => !(await $(".tab.active .tab-dirty")).length);
+
+    // Someone changes the file on the server: saving asks first; Overwrite wins.
+    await activate(termTitle);
+    await sleep(300);
+    await typeVisible(`sleep 1; echo server >> ${file}\n`);
+    await sleep(1800);
+    await activate(name);
+    await setEditorText("mine\n");
+    await js(`document.querySelector('.pane[style*=flex] [data-testid=editor-save]').click()`);
+    await waitFor("conflict banner", async () => (await banner()) === "changed");
+    await clickText(".pane[style*=flex] [data-testid=editor-banner] button", "Overwrite");
+    await waitFor("saved over it", async () => !(await $(".tab.active .tab-dirty")).length);
+    await clickText(".pane[style*=flex] .editor-bar button", "Reload");
+    await waitFor("server has my text", async () => (await editorText()) === "mine\n");
+
+    // A root-owned file: permission denied → sudo through the terminal.
+    // Back to the file browser (it has the terminal's title, so pick it by its icon).
+    await js(`[...document.querySelectorAll('.tab')].find(t=>t.querySelector('[aria-label="File browser"]')).dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,button:0}));window.dispatchEvent(new PointerEvent('pointerup',{bubbles:true}))`);
+    await goPath("remote", "/srv/rootedit");
+    await waitRows("remote", "root-owned file", (n) => n.includes("app.conf"));
+    await selectRow("remote", "app.conf");
+    await key("remote", "F4");
+    await waitFor("root file in editor", async () => /^setting=/.test((await editorText()) ?? ""), 20000);
+    await setEditorText(`setting=${stamp}\n`);
+    await js(`document.querySelector('.pane[style*=flex] [data-testid=editor-save]').click()`);
+    await waitFor("denied banner", async () => (await banner()) === "denied");
+    await shot("15-editor-denied");
+    await js(`document.querySelector('.pane[style*=flex] [data-testid=editor-sudo]').click()`);
+    await waitFor("terminal shown for sudo", async () => (await textOf(".tab.active .tab-title")) === termTitle);
+    await sleep(1500);
+    await typeVisible("testpass\n"); // sudo's password prompt (harmless if sudo didn't ask)
+    await activate("app.conf");
+    await waitFor("saved with sudo", async () => /Saved with sudo/.test((await textOf(".pane[style*=flex] [data-testid=editor-banner]")) ?? ""), 20000);
+    await clickText(".pane[style*=flex] .editor-bar button", "Reload");
+    await waitFor("root file changed", async () => (await editorText()) === `setting=${stamp}\n`);
+    const mode = await js(`return [...document.querySelectorAll('.file-row')].find(r=>r.dataset.name==='app.conf')?.innerText ?? ''`);
+    if (mode && !/root/.test(mode)) throw new Error("owner changed: " + mode);
+
+    // External editor: a fake editor appends a line; the change is uploaded.
+    await js(`localStorage.setItem('sshx.externalEditor', arguments[0])`, `sh -c 'sleep 1; printf external >> "$0"' {file}`);
+    await activate(name);
+    await clickText(".pane[style*=flex] .editor-bar button", "Open in external editor");
+    await js(`document.querySelector('[data-testid=queue-tab-editing]').click()`);
+    await waitFor("uploaded once", async () => (await js(`const r=document.querySelector('[data-testid=watch-row]');return r?Number(r.dataset.uploads):0`)) >= 1, 20000);
+    await shot("16-external-editing");
+    await clickText(".pane[style*=flex] .editor-bar button", "Reload");
+    await waitFor("server has the external edit", async () => (await editorText()) === "mine\nexternal");
+    await clickText("[data-testid=watch-row] button", "Stop");
+    await waitFor("watch stopped", async () => !(await $("[data-testid=watch-row]")).length);
+    await js(`localStorage.removeItem('sshx.externalEditor')`);
+    await js(`document.querySelectorAll('.tab-close').forEach(b=>b.click())`);
+    await sleep(500);
+  });
 } finally {
   await wd("DELETE", "", undefined).catch(() => {});
 }

@@ -6,7 +6,7 @@ import { create } from "zustand";
 import { backend } from "../api/backend";
 import type { ConflictChoice, Direction, ItemState, QueueItem, QueueLogLine, QueueSettings } from "../api/types";
 
-export type QueueTab = "queued" | "failed" | "done" | "log" | "tunnels";
+export type QueueTab = "queued" | "failed" | "done" | "log" | "tunnels" | "editing";
 
 /** A transfer being prepared (folders listed) before it is queued. */
 export interface Preparing {

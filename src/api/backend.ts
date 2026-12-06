@@ -18,6 +18,10 @@ import type {
   ForwardSpec,
   TunnelView,
   AttrRequest,
+  EditFile,
+  Stamp,
+  SudoStage,
+  WatchView,
   ChangeReport,
   SyncOptions,
   SyncPreview,
@@ -93,6 +97,23 @@ export interface Backend {
   tunnelStart(connId: string, name: string, spec: ForwardSpec, savedId: Uuid | null): Promise<TunnelView>;
   tunnelStop(id: string): Promise<void>;
   onTunnelsChanged(cb: () => void): () => void;
+  /** Open a text file for the built-in editor (refuses binary, non-UTF-8, > 5 MB). */
+  editOpen(connId: string, path: string): Promise<EditFile>;
+  /** Save; with `expect`, rejects with code "changed" if the server copy differs. */
+  editSave(connId: string, path: string, text: string, bom: boolean, expect: Stamp | null): Promise<Stamp>;
+  editStat(connId: string, path: string): Promise<Stamp | null>;
+  /** Private copy in /tmp plus the `sudo cp` line to type into a terminal. */
+  editStageSudo(connId: string, path: string, text: string, bom: boolean): Promise<SudoStage>;
+  editStageDiscard(connId: string, tmp: string): Promise<void>;
+  /** Download, open in the default app (or `command`), upload on every change. */
+  editExternal(connId: string, path: string, command: string | null): Promise<WatchView>;
+  editWatchList(): Promise<WatchView[]>;
+  editWatchStop(id: string): Promise<void>;
+  editWatchResolve(id: string, overwrite: boolean): Promise<void>;
+  onWatchesChanged(cb: () => void): () => void;
+  /** Keep a connection open while an editor tab uses it. */
+  editHold(holder: string, connId: string): Promise<boolean>;
+  editRelease(holder: string): void;
   /** Stop a long operation (delete, folder size, plan, transfer). */
   opCancel(opId: string): void;
 
@@ -190,6 +211,18 @@ async function tauriBackend(): Promise<Backend> {
     tunnelStart: (connId, name, spec, savedId) => invoke("tunnel_start", { connId, name, spec, savedId }),
     tunnelStop: (id) => invoke("tunnel_stop", { id }),
     onTunnelsChanged: (cb) => subscribe<null>("tunnels-changed", () => cb()),
+    editOpen: (connId, path) => invoke("edit_open", { connId, path }),
+    editSave: (connId, path, text, bom, expect) => invoke("edit_save", { connId, path, text, bom, expect }),
+    editStat: (connId, path) => invoke("edit_stat", { connId, path }),
+    editStageSudo: (connId, path, text, bom) => invoke("edit_stage_sudo", { connId, path, text, bom }),
+    editStageDiscard: (connId, tmp) => invoke("edit_stage_discard", { connId, tmp }),
+    editExternal: (connId, path, command) => invoke("edit_external", { connId, path, command }),
+    editWatchList: () => invoke("edit_watch_list"),
+    editWatchStop: (id) => invoke("edit_watch_stop", { id }),
+    editWatchResolve: (id, overwrite) => invoke("edit_watch_resolve", { id, overwrite }),
+    onWatchesChanged: (cb) => subscribe<null>("edit-watches-changed", () => cb()),
+    editHold: (holder, connId) => invoke("edit_hold", { holder, connId }),
+    editRelease: (holder) => fire("edit_release", { holder }),
     opCancel: (opId) => fire("op_cancel", { opId }),
 
     onFileDrop: (cb) => {

@@ -104,6 +104,20 @@ impl Error {
         }
     }
 
+    pub(crate) fn too_large(path: &str, max: u64) -> Self {
+        Error::Fs {
+            op: "open",
+            path: path.to_owned(),
+            reason: format!("The file is larger than {} MB", max / 1_000_000),
+            detail: String::new(),
+        }
+    }
+
+    /// The server or OS said "permission denied" (so saving with sudo may help).
+    pub fn is_permission_denied(&self) -> bool {
+        matches!(self, Error::Fs { reason, .. } if reason == "Permission denied")
+    }
+
     /// For callers outside the crate (the app's own local path handling).
     pub fn fs_io_pub(op: &'static str, path: &std::path::Path, e: std::io::Error) -> Self {
         Self::fs_io(op, path, e)

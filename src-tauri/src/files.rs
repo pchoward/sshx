@@ -17,6 +17,19 @@ use crate::state::{AppState, PlannedTransfer};
 pub struct CmdError {
     message: String,
     detail: String,
+    /// For errors the UI acts on: `denied` (permission), `changed` (conflict).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    code: Option<&'static str>,
+}
+
+impl CmdError {
+    pub fn coded(code: &'static str, message: &str) -> Self {
+        Self {
+            message: message.to_owned(),
+            detail: String::new(),
+            code: Some(code),
+        }
+    }
 }
 
 impl From<Error> for CmdError {
@@ -26,6 +39,7 @@ impl From<Error> for CmdError {
             other => format!("{other:?}"),
         };
         Self {
+            code: e.is_permission_denied().then_some("denied"),
             message: e.to_string(),
             detail,
         }
@@ -37,12 +51,13 @@ impl From<String> for CmdError {
         Self {
             message,
             detail: String::new(),
+            code: None,
         }
     }
 }
 
-type Res<T> = Result<T, CmdError>;
-type St<'a> = State<'a, Arc<AppState>>;
+pub type Res<T> = Result<T, CmdError>;
+pub type St<'a> = State<'a, Arc<AppState>>;
 
 // ---------------------------------------------------------------- remote
 
