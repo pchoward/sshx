@@ -1,4 +1,5 @@
-research/
-node_modules/
-target/
 dist/
+node_modules/
+research/
+src-tauri/gen/
+target/

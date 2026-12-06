@@ -30,6 +30,9 @@ pub enum AgentSource {
 #[derive(Debug, Clone)]
 pub enum AuthMethod {
     Password(SecretString),
+    /// Ask the [`Prompter`] for a password only when this method is reached
+    /// (after agent/key failed). Up to 3 attempts.
+    AskPassword,
     PrivateKey {
         path: PathBuf,
         /// If `None` and the key is encrypted, the prompter is asked.
@@ -42,7 +45,7 @@ pub enum AuthMethod {
 impl AuthMethod {
     fn kind(&self) -> &'static str {
         match self {
-            AuthMethod::Password(_) => "password",
+            AuthMethod::Password(_) | AuthMethod::AskPassword => "password",
             AuthMethod::PrivateKey { .. } | AuthMethod::Agent(_) => "publickey",
             AuthMethod::KeyboardInteractive => "keyboard-interactive",
         }
@@ -63,6 +66,10 @@ pub struct KbdInteractiveRequest {
 pub trait Prompter: Send + Sync {
     async fn keyboard_interactive(&self, req: &KbdInteractiveRequest) -> Option<Vec<SecretString>>;
     async fn key_passphrase(&self, key_path: &str, attempt: u32) -> Option<SecretString>;
+    /// Password for `user@host`; `attempt` starts at 1.
+    async fn password(&self, _user_at_host: &str, _attempt: u32) -> Option<SecretString> {
+        None
+    }
 }
 
 /// A prompter that cancels everything; for non-interactive use.
@@ -95,6 +102,7 @@ enum Outcome {
 pub async fn authenticate<H: Handler>(
     handle: &mut Handle<H>,
     user: &str,
+    host: &str,
     methods: &[AuthMethod],
     prompter: &Arc<dyn Prompter>,
 ) -> Result<()> {
@@ -103,7 +111,8 @@ pub async fn authenticate<H: Handler>(
         _ => None,
     });
     let mut remaining: Vec<String> = Vec::new();
-    for method in methods {
+    for (i, method) in methods.iter().enumerate() {
+        let is_last = i + 1 == methods.len();
         if !remaining.is_empty() && !remaining.iter().any(|r| r == method.kind()) {
             continue; // the server told us it won't take this kind
         }
@@ -115,12 +124,43 @@ pub async fn authenticate<H: Handler>(
                     .await?;
                 from_auth_result(res)
             }
+            AuthMethod::AskPassword => {
+                let mut outcome = Outcome::Next(Vec::new());
+                for attempt in 1..=3 {
+                    let Some(pw) = prompter.password(&format!("{user}@{host}"), attempt).await
+                    else {
+                        return Err(Error::Cancelled);
+                    };
+                    let res = handle
+                        .authenticate_password(user, pw.expose_secret())
+                        .await?;
+                    outcome = from_auth_result(res);
+                    match &outcome {
+                        Outcome::Success => break,
+                        Outcome::Next(r) if !r.iter().any(|m| m == "password") => break,
+                        _ => {}
+                    }
+                }
+                outcome
+            }
             AuthMethod::PrivateKey { path, passphrase } => {
                 auth_key_file(handle, user, path, passphrase.as_ref(), prompter).await?
             }
-            AuthMethod::Agent(src) => auth_agent(handle, user, src).await?,
+            // A missing or broken agent must not stop the other methods.
+            AuthMethod::Agent(src) => match auth_agent(handle, user, src).await {
+                Err(Error::Agent(e)) if !is_last => {
+                    tracing::info!(error = %e, "ssh agent unusable, trying the next method");
+                    continue;
+                }
+                r => r?,
+            },
             AuthMethod::KeyboardInteractive => {
-                auth_kbd_interactive(handle, user, saved_password.as_ref(), prompter).await?
+                let ask_password = methods.iter().any(|m| matches!(m, AuthMethod::AskPassword));
+                let pw = KbdPassword {
+                    saved: saved_password.as_ref(),
+                    ask: ask_password.then(|| format!("{user}@{host}")),
+                };
+                auth_kbd_interactive(handle, user, pw, prompter).await?
             }
         };
         match outcome {
@@ -279,13 +319,23 @@ async fn auth_agent<H: Handler>(
     Ok(Outcome::Next(remaining))
 }
 
+/// How keyboard-interactive treats a lone "Password:" prompt.
+struct KbdPassword<'a> {
+    /// Saved password: used once without asking.
+    saved: Option<&'a SecretString>,
+    /// `Some(user@host)`: ask through [`Prompter::password`] rather than
+    /// the generic keyboard-interactive dialog.
+    ask: Option<String>,
+}
+
 async fn auth_kbd_interactive<H: Handler>(
     handle: &mut Handle<H>,
     user: &str,
-    saved_password: Option<&SecretString>,
+    password: KbdPassword<'_>,
     prompter: &Arc<dyn Prompter>,
 ) -> Result<Outcome> {
     let mut password_used = false;
+    let mut password_asks = 0;
     let mut resp = handle
         .authenticate_keyboard_interactive_start(user, None::<String>)
         .await?;
@@ -300,15 +350,25 @@ async fn auth_kbd_interactive<H: Handler>(
                 instructions,
                 prompts,
             } => {
+                let lone_password = match prompts.as_slice() {
+                    [p] => !p.echo && p.prompt.to_lowercase().contains("password"),
+                    _ => false,
+                };
                 let answers: Vec<String> = if prompts.is_empty() {
                     Vec::new()
-                } else if let (Some(pw), false, [p]) =
-                    (saved_password, password_used, prompts.as_slice())
-                    && !p.echo
-                    && p.prompt.to_lowercase().contains("password")
+                } else if let (true, Some(pw), false) =
+                    (lone_password, password.saved, password_used)
                 {
                     // PAM-style "Password:" prompt: answer with the saved password once.
                     password_used = true;
+                    vec![pw.expose_secret().to_owned()]
+                } else if let (true, Some(who)) = (lone_password, password.ask.as_deref()) {
+                    // Show it as the normal password dialog (retry hint, offer to save).
+                    password_asks += 1;
+                    let pw = prompter
+                        .password(who, password_asks)
+                        .await
+                        .ok_or(Error::Cancelled)?;
                     vec![pw.expose_secret().to_owned()]
                 } else {
                     let req = KbdInteractiveRequest {

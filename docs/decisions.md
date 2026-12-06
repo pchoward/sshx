@@ -30,3 +30,25 @@
 - Integration tests skip when the server is down; `SSHX_REQUIRE_IT=1` (CI) makes that a failure.
 - Windows agent tests use an in-process russh server because hosted Windows runners can't run the Linux container.
 - Local builds behind a TLS-intercepting proxy: put the CA in `tests/docker/ca/extra.crt` (git-ignored) and build with `--network host` and proxy build args. CI needs none of this.
+
+## D3 – Secrets and host keys (Phase 2)
+
+- Secrets use the `keyring` crate (Windows Credential Manager, macOS Keychain, Secret Service on Linux) under service `sshx`, key `session:<id>:password|key-passphrase`. A password is saved only after the login it was typed for succeeds.
+- **No file fallback.** If the keychain is unavailable (e.g. Linux without a Secret Service), the app says so and asks for the password each time. An encrypted file store would come with the optional master password (later phase).
+- Host keys go to the app's own `known_hosts` (OpenSSH format, in the app data dir). `~/.ssh/known_hosts` is read so keys you already trust are recognized, but it is never written.
+- **Review:** a changed host key has no "accept the new key" button, only Close. The user has to delete the line named in the dialog. This is the strictest reading of "loud red block"; a guarded "Replace key…" (type the host name to confirm) could be added if you want it.
+
+## D4 – Authentication order and prompts (Phase 2)
+
+- Order per session: agent → key file → keyboard-interactive → password. An unreachable agent is skipped (logged at info) unless it is the only method.
+- A keyboard-interactive round with a single hidden "Password" prompt is answered with the saved password once; otherwise, when password auth is enabled, it is shown as the normal password dialog so it can be saved. Any other prompts (MFA codes etc.) use the generic dialog and are never saved.
+
+## D5 – Negotiated algorithms in the status bar (Phase 2)
+
+- russh 0.66.1 doesn't expose the negotiated algorithms (`Handler::kex_done` takes a type from a private module). Instead of forking russh, `KexinitTap` wraps the TCP stream, reads the server's cleartext KEXINIT, and `negotiate()` applies the RFC 4253 rule (client's first choice the server supports) to our own preference list. Covered by unit tests and an integration test against the modern and legacy-only servers. If russh exposes this later, switch to it.
+
+## D6 – Frontend and tests (Phase 2)
+
+- Terminal output crosses IPC as base64 over a per-tab `tauri::ipc::Channel` (ordered, no global event fan-out). Prompts (host key, password, MFA) are global events answered by id; only one is shown at a time and its tab is brought to front.
+- `src/api/mock.ts` is an in-browser backend so the UI can be developed and screenshotted with `npm run dev` without Rust.
+- Desktop E2E uses tauri-driver + WebKitWebDriver, which exist only on Linux. Windows (Edge WebDriver) could be added later; macOS has no WebDriver for WKWebView. Windows is covered by CI builds plus the manual checklist.

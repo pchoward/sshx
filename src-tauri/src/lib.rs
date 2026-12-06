@@ -1,0 +1,48 @@
+//! sshx desktop app: Tauri commands over `sshx-core`.
+
+mod commands;
+mod events;
+mod prompts;
+mod state;
+mod tab;
+
+use std::sync::Arc;
+
+use tauri::Manager;
+
+pub fn run() {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_env("SSHX_LOG")
+                .unwrap_or_else(|_| "warn,sshx=info".into()),
+        )
+        .init();
+
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            let data_dir = match std::env::var_os("SSHX_DATA_DIR") {
+                Some(d) => d.into(),
+                None => app.path().app_data_dir()?,
+            };
+            std::fs::create_dir_all(&data_dir)?;
+            let broker = Arc::new(prompts::PromptBroker::new(app.handle().clone()));
+            app.manage(Arc::new(state::AppState::new(data_dir, broker)));
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::app_info,
+            commands::sessions_load,
+            commands::sessions_save,
+            commands::secret_status,
+            commands::secret_set,
+            commands::connect,
+            commands::term_input,
+            commands::term_resize,
+            commands::term_close,
+            commands::log_toggle,
+            commands::prompt_answer,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running sshx");
+}
