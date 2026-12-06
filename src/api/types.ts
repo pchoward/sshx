@@ -40,6 +40,19 @@ export interface SessionConfig {
   keepaliveSecs: number;
   terminal: TerminalSettings;
   logging: LogSettings;
+  /** Reach this server through another saved session (chains allowed). */
+  jumpSession: Uuid | null;
+  /** SOCKS5 / HTTP proxy for this server or its first jump host. */
+  proxy: ProxySettings | null;
+  autoReconnect: boolean;
+}
+
+export interface ProxySettings {
+  kind: "socks5" | "http";
+  host: string;
+  port: number;
+  /** Empty = no login; the password is in the keychain. */
+  username: string;
 }
 
 export interface Folder {
@@ -57,7 +70,8 @@ export interface SessionTree {
   nodes: TreeNode[];
 }
 
-export type TabState = "connecting" | "authenticating" | "connected" | "disconnected" | "failed";
+/** "lost": the connection dropped by itself (not exit / close). */
+export type TabState = "connecting" | "authenticating" | "connected" | "disconnected" | "lost" | "failed";
 
 /** What a connection reports; shared by every tab on it. */
 export interface ConnInfo {
@@ -74,6 +88,9 @@ export interface ConnInfo {
   mac: string | null;
   keepaliveSecs: number;
   sessionId: Uuid | null;
+  /** "via bastion", "via SOCKS5 proxy p:1080 → bastion"; null when direct. */
+  route: string | null;
+  autoReconnect: boolean;
 }
 
 export type TabEvent =
@@ -133,6 +150,7 @@ export interface ConnectRequest {
 export interface SecretStatus {
   password: boolean;
   passphrase: boolean;
+  proxyPassword: boolean;
 }
 
 export interface AppInfo {

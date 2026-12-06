@@ -25,6 +25,8 @@ writeFileSync(
         session(2, "mfa", { username: "mfauser", auth: { agent: false, password: false, keyboardInteractive: true } }),
         session(3, "legacy", { port: 2222, legacyAlgorithms: true, auth: { agent: false, password: true, keyboardInteractive: false } }),
         session(4, "changed", { auth: { agent: false, password: true, keyboardInteractive: false } }),
+        // Reaches the server's own sshd (127.0.0.1:22 inside the container) through kc-save.
+        session(5, "via-jump", { host: "127.0.0.1", port: 22, jumpSession: sid(1), auth: { agent: false, password: true, keyboardInteractive: false } }),
       ] },
     ],
   }),
@@ -314,6 +316,7 @@ try {
     await typeInTerminal("cd sub\n");
     await sleep(800);
     await ctrlAltS();
+    await waitFor("file browser shown", async () => (await activeKind()) === "sftp");
     await waitFor("remote pane follows to /srv/fixtures/sub", async () => (await panePath("remote")) === "/srv/fixtures/sub", 8000);
   });
 
@@ -446,6 +449,39 @@ try {
     // Its own file browser (via the cwd probe) must open in the same folder.
     await ctrlAltS();
     await waitFor("browser of the new terminal", async () => (await panePath("remote")) === "/srv/fixtures/sub", 8000);
+    await js(`document.querySelectorAll('.tab-close').forEach(b=>b.click())`);
+    await sleep(500);
+  });
+
+  await test("dropped connection: auto-reconnect returns to the shell's folder", async () => {
+    await openSession("kc-save");
+    await waitConnected();
+    await typeInTerminal("cd /srv/fixtures\n");
+    // Kill the server side of this session without an exit status, well after the last Enter.
+    await typeInTerminal("(sleep 3; kill -9 $PPID) >/dev/null 2>&1 &\n");
+    await waitFor("reconnect countdown", async () => /Reconnecting/.test((await textOf("[data-testid=reconnecting]")) ?? ""), 12000);
+    await shot("8-reconnecting");
+    await waitConnected();
+    await sleep(800);
+    await shot("8b-reconnected");
+    await ctrlAltS();
+    await waitFor("browser back in /srv/fixtures", async () => (await panePath("remote")) === "/srv/fixtures", 8000);
+    await js(`document.querySelectorAll('.tab-close').forEach(b=>b.click())`);
+    await sleep(500);
+  });
+
+  await test("jump host: own host key check per hop, route in the status bar", async () => {
+    await openSession("via-jump");
+    await acceptHostKey(); // 127.0.0.1:22 is new; kc-save's key is already trusted
+    await answerPassword("testpass");
+    await waitConnected();
+    const st = await statusText();
+    if (!/via kc-save/.test(st)) throw new Error("route missing: " + st);
+    await typeInTerminal("cd /srv/fixtures\n");
+    await sleep(800);
+    await ctrlAltS(); // the file browser shares the chained connection
+    await waitFor("browser through the jump host", async () => (await panePath("remote")) === "/srv/fixtures", 8000);
+    await shot("9-jump");
     await js(`document.querySelectorAll('.tab-close').forEach(b=>b.click())`);
     await sleep(500);
   });

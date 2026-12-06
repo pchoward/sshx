@@ -297,7 +297,11 @@ export function mockBackend(): Backend {
     sessionsSave: async (t) => {
       tree = structuredClone(t);
     },
-    secretStatus: async (id) => ({ password: secrets.has(id + ":password"), passphrase: secrets.has(id + ":passphrase") }),
+    secretStatus: async (id) => ({
+      password: secrets.has(id + ":password"),
+      passphrase: secrets.has(id + ":passphrase"),
+      proxyPassword: secrets.has(id + ":proxyPassword"),
+    }),
     secretSet: async (id, kind, value) => {
       if (value === null) secrets.delete(`${id}:${kind}`);
       else secrets.set(`${id}:${kind}`, value);
@@ -342,8 +346,12 @@ export function mockBackend(): Backend {
         cipher: s?.legacyAlgorithms ? "aes128-cbc" : "chacha20-poly1305@openssh.com",
         mac: s?.legacyAlgorithms ? "hmac-sha1" : null,
         keepaliveSecs: s?.keepaliveSecs ?? 0,
+        route: s?.jumpSession ? "via jump host" : s?.proxy ? `via ${s.proxy.kind.toUpperCase()} proxy ${s.proxy.host}:${s.proxy.port}` : null,
+        autoReconnect: s?.autoReconnect ?? true,
       });
       emit({ type: "state", state: "connected" });
+      // "flaky*" hosts drop after a few seconds, to try auto-reconnect.
+      if (host.startsWith("flaky")) setTimeout(() => emit({ type: "state", state: "lost" }), 4000);
       if (req.kind === "sftp") return;
       const t = { emit, line: "", user, host };
       tabs.set(req.tabId, t);

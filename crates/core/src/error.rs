@@ -4,6 +4,16 @@ use std::fmt;
 /// the technical detail stays available through `source()` / `Debug`.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("Could not connect through the proxy: {0}")]
+    Proxy(String),
+    #[error("Could not reach {host}:{port} through the jump host {jump}")]
+    Jump {
+        jump: String,
+        host: String,
+        port: u16,
+        #[source]
+        source: Box<russh::Error>,
+    },
     #[error("Could not reach {host}:{port}")]
     Connect {
         host: String,

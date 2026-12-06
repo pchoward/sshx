@@ -55,7 +55,28 @@ export interface Tab {
   linkedTo?: string;
   /** File browser: follow the linked terminal's folder. */
   follow?: boolean;
+  /** Auto-reconnect after a dropped connection: next attempt and when. */
+  retry?: { attempt: number; at: number };
 }
+
+/** Auto-reconnect: attempts after a dropped connection, waiting 2, 4, 8, 16, 30, 30… s. */
+export const MAX_RETRIES = 10;
+export const retryDelay = (attempt: number) => Math.min(30, 2 ** attempt) * 1000;
+/** Errors that another try won't fix: wrong login, changed host key, bad settings. */
+export const isRetriable = (message: string) =>
+  !/^(Authentication|The server's host key|Host key|Jump host .*(Authentication|host key))/i.test(message) &&
+  !/(user name or password|rejected|cancel)/i.test(message);
+
+const retryTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const stopTimer = (id: string) => {
+  clearTimeout(retryTimers.get(id));
+  retryTimers.delete(id);
+};
+/** File browser: last remote folder, so a reconnect returns there. */
+const lastPaths = new Map<string, string>();
+export const rememberRemotePath = (tabId: string, path: string) => {
+  if (path) lastPaths.set(tabId, path);
+};
 
 export interface ConfirmRequest {
   title: string;
@@ -116,6 +137,8 @@ interface AppStore {
   disconnect(id: string): void;
   activateTab(id: string): void;
   reconnect(id: string): void;
+  /** Stop auto-reconnecting; the tab stays, with its Reconnect button. */
+  cancelReconnect(id: string): void;
   onTabEvent(id: string, ev: Exclude<TabEvent, { type: "data" }>): void;
   toggleLog(id: string): Promise<void>;
 
@@ -384,6 +407,8 @@ export const useApp = create<AppStore>((set, get) => {
     },
 
     closeTab(id) {
+      stopTimer(id);
+      lastPaths.delete(id);
       backend().then((b) => b.termClose(id));
       set((s) => {
         const idx = s.tabs.findIndex((t) => t.id === id);
@@ -397,6 +422,8 @@ export const useApp = create<AppStore>((set, get) => {
     },
 
     disconnect(id) {
+      stopTimer(id);
+      patchTab(id, { retry: undefined });
       backend().then((b) => b.termClose(id));
     },
 
@@ -404,14 +431,48 @@ export const useApp = create<AppStore>((set, get) => {
 
     reconnect(id) {
       const t = get().tabs.find((x) => x.id === id);
+      stopTimer(id);
+      if (!t) return;
+      // Come back where we were: the shell's last folder, the browser's last folder.
+      const startDir = (t.kind === "sftp" ? lastPaths.get(id) : t.cwd) ?? t.startDir;
       // A reconnect logs in again rather than reusing a connection that may be gone.
-      if (t) patchTab(id, { connectSeq: t.connectSeq + 1, state: "connecting", error: undefined, info: undefined, reuseConnId: undefined });
+      patchTab(id, {
+        connectSeq: t.connectSeq + 1,
+        state: "connecting",
+        error: undefined,
+        info: undefined,
+        reuseConnId: undefined,
+        startDir,
+        retry: t.retry ? { ...t.retry, at: Date.now() } : undefined,
+      });
+    },
+
+    cancelReconnect(id) {
+      stopTimer(id);
+      patchTab(id, { retry: undefined });
     },
 
     onTabEvent(id, ev) {
+      const schedule = (attempt: number) => {
+        stopTimer(id);
+        const at = Date.now() + retryDelay(attempt);
+        patchTab(id, { retry: { attempt, at } });
+        retryTimers.set(id, setTimeout(() => get().reconnect(id), at - Date.now()));
+      };
       switch (ev.type) {
-        case "state":
-          return patchTab(id, { state: ev.state });
+        case "state": {
+          const t = get().tabs.find((x) => x.id === id);
+          patchTab(id, { state: ev.state });
+          if (!t) return;
+          if (ev.state === "lost" && (t.info?.autoReconnect ?? true)) schedule(1);
+          else if (ev.state === "connected" || ev.state === "disconnected") get().cancelReconnect(id);
+          else if (ev.state === "failed" && t.retry) {
+            const msg = get().tabs.find((x) => x.id === id)?.error?.message ?? "";
+            if (t.retry.attempt < MAX_RETRIES && isRetriable(msg)) schedule(t.retry.attempt + 1);
+            else get().cancelReconnect(id);
+          }
+          return;
+        }
         case "connected": {
           const { type: _t, ...info } = ev;
           return patchTab(id, { info, error: undefined });

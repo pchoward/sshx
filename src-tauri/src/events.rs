@@ -58,6 +58,10 @@ pub struct ConnInfo {
     pub keepalive_secs: u32,
     /// The session's settings, for tabs opened on this connection later.
     pub session_id: Option<Uuid>,
+    /// How it is reached when not directly: "via bastion", "via SOCKS5 proxy …".
+    pub route: Option<String>,
+    /// Reconnect by itself if the connection drops.
+    pub auto_reconnect: bool,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
@@ -67,6 +71,9 @@ pub enum TabState {
     Authenticating,
     Connected,
     Disconnected,
+    /// The connection dropped (network, server restart, keepalive timeout):
+    /// not ended by the user or by `exit`.
+    Lost,
     Failed,
 }
 
@@ -196,6 +203,7 @@ pub struct QuickTarget {
 pub struct SecretStatus {
     pub password: bool,
     pub passphrase: bool,
+    pub proxy_password: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]

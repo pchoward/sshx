@@ -28,7 +28,7 @@ export interface Backend {
   sessionsLoad(): Promise<SessionTree>;
   sessionsSave(tree: SessionTree): Promise<void>;
   secretStatus(sessionId: Uuid): Promise<SecretStatus>;
-  secretSet(sessionId: Uuid, kind: "password" | "passphrase", value: string | null): Promise<void>;
+  secretSet(sessionId: Uuid, kind: "password" | "passphrase" | "proxyPassword", value: string | null): Promise<void>;
   connect(req: ConnectRequest, onEvent: (ev: TabEvent) => void): Promise<void>;
   termInput(tabId: string, data: string, binary?: boolean): void;
   termResize(tabId: string, cols: number, rows: number): void;

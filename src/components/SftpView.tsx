@@ -4,7 +4,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { backend } from "../api/backend";
 import type { FileEntry, LocalPlaces } from "../api/types";
-import { useApp, type Tab } from "../store/app";
+import { rememberRemotePath, useApp, type Tab } from "../store/app";
 import { useDrag } from "../lib/drag";
 import { baseName, isDirLike, joinPath } from "../lib/files";
 import { FilePane, type FilesDrag, type FsSource, type Side } from "./FilePane";
@@ -265,7 +265,10 @@ export function SftpView({ tab, active }: { tab: Tab; active: boolean }) {
               },
             ]}
             onDropFiles={onDropFiles}
-            onPathChange={setRemotePath}
+            onPathChange={(p) => {
+              setRemotePath(p);
+              rememberRemotePath(tab.id, p);
+            }}
             nav={nav}
           />
         ) : (

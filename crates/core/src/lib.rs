@@ -13,6 +13,7 @@ pub mod known_hosts;
 pub mod local_fs;
 pub mod logger;
 pub mod negotiated;
+pub mod proxy;
 pub mod queue;
 pub mod remote_fs;
 pub mod secrets;

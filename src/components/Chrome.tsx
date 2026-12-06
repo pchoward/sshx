@@ -1,7 +1,7 @@
 // Toolbar (quick connect + actions), tab bar, status bar and per-tab overlays.
 
-import { useState } from "react";
-import { useApp, type Tab } from "../store/app";
+import { useEffect, useState } from "react";
+import { MAX_RETRIES, useApp, type Tab } from "../store/app";
 import { parseTarget } from "../lib/tree";
 import { beginPointerDrag, consumeDragClick, useDrag } from "../lib/drag";
 import { IconFiles, IconPlay, IconRecord, IconRefresh, IconSearch, IconSidebar, IconStop, IconTheme } from "./Icons";
@@ -81,6 +81,7 @@ const stateLabel: Record<Tab["state"], string> = {
   authenticating: "Authenticating…",
   connected: "Connected",
   disconnected: "Disconnected",
+  lost: "Connection lost",
   failed: "Failed",
 };
 
@@ -173,6 +174,7 @@ export function StatusBar() {
         </span>
       )}
       {i && i.keepaliveSecs > 0 && <span className="muted">keepalive {i.keepaliveSecs}s</span>}
+      {i?.route && <span className="muted" data-testid="route" title={i.route}>{i.route}</span>}
       {i?.legacyAlgorithms && <span className="warn" title="This session allows weak legacy algorithms">⚠ legacy algorithms allowed</span>}
       {tab.logPath && <span className="rec" title={tab.logPath}>● logging</span>}
       <span className="spacer" />
@@ -193,9 +195,12 @@ export function TabOverlay({ tab }: { tab: Tab }) {
   if (tab.state === "connecting" || tab.state === "authenticating") {
     return <div className="overlay subtle"><div className="spinner" /> {stateLabel[tab.state]}</div>;
   }
+  if (tab.retry) return <Reconnecting tab={tab} />;
   return (
     <div className={`overlay card ${tab.state}`}>
-      <div className="overlay-title">{tab.error ? tab.error.message : "The connection was closed."}</div>
+      <div className="overlay-title">
+        {tab.error ? tab.error.message : tab.state === "lost" ? "The connection was lost." : "The connection was closed."}
+      </div>
       {tab.error?.detail && (
         <details open={open} onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)}>
           <summary>Technical details</summary>
@@ -209,3 +214,31 @@ export function TabOverlay({ tab }: { tab: Tab }) {
     </div>
   );
 }
+
+/** Auto-reconnect countdown over a tab whose connection dropped. */
+function Reconnecting({ tab }: { tab: Tab }) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 250);
+    return () => clearInterval(t);
+  }, []);
+  const a = useApp.getState();
+  const r = tab.retry!;
+  const secs = Math.max(0, Math.ceil((r.at - now) / 1000));
+  const busy = tab.state === "connecting" || tab.state === "authenticating";
+  return (
+    <div className="overlay card lost" data-testid="reconnecting">
+      <div className="overlay-title">The connection was lost.</div>
+      <p>
+        {busy ? "Reconnecting…" : `Reconnecting in ${secs} s`} (attempt {r.attempt} of {MAX_RETRIES})
+        {tab.error && !busy ? <span className="muted"> · last try: {tab.error.message}</span> : null}
+      </p>
+      <div className="overlay-actions">
+        <button className="primary" disabled={busy} onClick={() => a.reconnect(tab.id)}>Reconnect now</button>
+        <button onClick={() => a.cancelReconnect(tab.id)}>Stop</button>
+        <button onClick={() => a.closeTab(tab.id)}>Close tab</button>
+      </div>
+    </div>
+  );
+}
+

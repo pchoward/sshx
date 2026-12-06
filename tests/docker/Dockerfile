@@ -6,7 +6,7 @@ RUN if [ -s /tmp/ca/extra.crt ]; then \
       sed -i 's#http://#https://#g' /etc/apt/sources.list.d/ubuntu.sources && \
       echo 'Acquire::https::CAInfo "/tmp/ca/extra.crt";' > /etc/apt/apt.conf.d/99extra-ca; fi
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-      openssh-server openssh-sftp-server libpam-google-authenticator procps \
+      openssh-server openssh-sftp-server libpam-google-authenticator procps microsocks tinyproxy \
     && rm -rf /var/lib/apt/lists/* && mkdir -p /run/sshd
 # tester: password + keys + keyboard-interactive (one prompt)
 # mfauser: keyboard-interactive only, two prompts (Password + Verification code)
@@ -27,7 +27,9 @@ RUN mkdir -p /srv/fixtures/sub /srv/fixtures/locked \
  && chmod 700 /srv/fixtures/locked && touch -d '2024-01-02 03:04:05 UTC' /srv/fixtures/hello.txt
 COPY pam-sshd /etc/pam.d/sshd
 COPY sshd_modern.conf sshd_legacy.conf sshd_scponly.conf /etc/ssh/
+# Proxies for the jump/proxy tests (TEST-ONLY credentials proxyuser/proxypass).
+RUN printf 'User tinyproxy\nGroup tinyproxy\nPort 8888\nListen 0.0.0.0\nTimeout 600\nMaxClients 50\nBasicAuth proxyuser proxypass\nConnectPort 22\nConnectPort 2222\nDisableViaHeader Yes\n' > /etc/tinyproxy/sshx.conf
 COPY entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
-EXPOSE 22 2222 2223
+EXPOSE 22 2222 2223 1080 8888
 CMD ["/entrypoint.sh"]

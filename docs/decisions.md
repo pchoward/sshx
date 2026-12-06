@@ -95,3 +95,13 @@
 - The UI gets a "changed" event and fetches a snapshot of the whole queue (at most ~5 a second), plus progress events 4 times a second. The list shows the first 500 rows. That is fine for thousands of files; a queue of 100k files would need paging (not done).
 - Cancel deletes the partial file. Pause keeps it.
 
+## D13 – Jump hosts, proxies and reconnect (Phase 5)
+
+- A jump host is **another saved session**, not a free-text `ProxyJump` string, so every hop has its own login settings and keychain secrets. Each hop is its own SSH connection tunnelled through the previous one (`direct-tcpip`). Hops are not shared between tabs: two tabs through the same bastion log in to it twice. Closing the last tab on a route closes the whole chain.
+- Every hop's host key is checked like a direct connection (prompt for unknown keys, red dialog for changed keys); a jump host's key is never trusted because the target's is.
+- The proxy applies to the **first hop only** (later hops go through the SSH tunnel). The proxy resolves the host name (SOCKS5 with a domain name). HTTP proxies: Basic authentication only (no NTLM/Kerberos).
+- "Lost" vs "closed": a connection counts as **dropped** only if it closed without an exit status, more than 2 s after the last Enter, and not because you closed the tab. So `exit`/`logout`, and network gear that drops the connection when you type `exit`, don't trigger a reconnect. **Review:** a command that kills the connection on purpose more than 2 s after Enter (e.g. `sleep 5; reboot`) will auto-reconnect, which is usually what you want after a reboot.
+- To return to the shell's folder after a reconnect, the folder is probed (one short `exec` on the same connection, Linux `/proc` only) after each command when auto-reconnect is on, not only when a file browser follows the terminal. Servers without `/proc` simply reconnect into the home folder.
+- No automatic retry for authentication errors, host key problems or proxy login failures.
+- Windows drag-out of files from the app to Explorer stays a nice-to-have for Phase 7 (see D9).
+

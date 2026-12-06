@@ -62,7 +62,7 @@ CLAUDE.md, CHANGELOG.md, .github/workflows/
 | **4 Transfer engine** | Job expansion, scheduler (3 global, per-connection cap), separate SFTP channel for bulk, 32 KiB × 64 pipelining + compat mode, `.filepart` resume, conflict dialog + apply-to-all, pause/resume/cancel/retry, speed limit, preserve mtime/perms, persistent queue. | Resume-after-drop test via toxiproxy; `bench/` 1 GB LAN target ≥80% of OpenSSH `sftp`. |
 | **5 Power features** | Monaco editor + external editor with watch → auto-upload (+ sudo save through the linked shell), chmod/chown dialog (recursive), sync/compare (mirror / update-only, preview diff), bookmarks, button bar & snippets, send-to-all, regex highlighting, tunnels panel (L/R/D), ProxyJump chains, SOCKS/HTTP proxy, auto-reconnect with backoff. | Tests per feature; sync diff logic unit-tested. |
 | **6 Importers + SCP** | Five importers with fixture files (registry imports read from `.reg` exports in tests, live registry on Windows). Passwords are never imported silently. SCP-only mode with banner. | Fixture tests; SCP-only container test. |
-| **7 Polish/release** | Themes (light/dark; iTerm2/Windows Terminal scheme import), split panes, tear-off windows, CI installers (MSI + portable exe, dmg, AppImage + deb), README with screenshots. | CI artifacts built; e2e smoke test. |
+| **7 Polish/release** | Themes (light/dark; iTerm2/Windows Terminal scheme import), split panes, tear-off windows, nice-to-have: drag files out to Explorer on Windows (D9), CI installers (MSI + portable exe, dmg, AppImage + deb), README with screenshots. | CI artifacts built; e2e smoke test. |
 
 Each phase ends with: tests run, a short report (works / doesn't / decisions to review), a CHANGELOG entry, and a commit.
 
