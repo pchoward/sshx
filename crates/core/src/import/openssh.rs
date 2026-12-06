@@ -69,7 +69,10 @@ pub fn parse(input: &str) -> Vec<Host> {
             };
             inherit(&mut host, &defaults);
             for block in &blocks {
-                if block.names.iter().any(|name| name.eq_ignore_ascii_case(alias))
+                if block
+                    .names
+                    .iter()
+                    .any(|name| name.eq_ignore_ascii_case(alias))
                     && !block.names.iter().any(|name| {
                         name.strip_prefix('!')
                             .is_some_and(|name| name.eq_ignore_ascii_case(alias))
@@ -100,7 +103,10 @@ pub fn sessions(input: &str, username: &str, home: &std::path::Path) -> Result<V
     let mut extra = Vec::new();
 
     for (index, host) in hosts.iter().enumerate() {
-        let Some(jump) = host.proxy_jump.as_deref().filter(|j| !j.eq_ignore_ascii_case("none"))
+        let Some(jump) = host
+            .proxy_jump
+            .as_deref()
+            .filter(|j| !j.eq_ignore_ascii_case("none"))
         else {
             continue;
         };
@@ -109,8 +115,8 @@ pub fn sessions(input: &str, username: &str, home: &std::path::Path) -> Result<V
             if hop_index >= MAX_JUMPS {
                 return Err(format!("More than {MAX_JUMPS} jump hosts"));
             }
-            let (user, name, port) =
-                jump_endpoint(spec).ok_or_else(|| format!("Invalid ProxyJump for {}", host.alias))?;
+            let (user, name, port) = jump_endpoint(spec)
+                .ok_or_else(|| format!("Invalid ProxyJump for {}", host.alias))?;
             let alias = aliases.get(&name.to_ascii_lowercase()).copied();
             if alias == Some(index) {
                 return Err(format!("The jump hosts of {} form a loop", host.alias));
@@ -118,7 +124,9 @@ pub fn sessions(input: &str, username: &str, home: &std::path::Path) -> Result<V
             // A plain first hop can reuse the saved alias and its own route.
             // Hops with overrides or an explicit preceding hop are separate
             // sessions so the original alias keeps its connection settings.
-            if let Some(alias) = alias.filter(|_| previous.is_none() && user.is_none() && port.is_none()) {
+            if let Some(alias) =
+                alias.filter(|_| previous.is_none() && user.is_none() && port.is_none())
+            {
                 previous = Some(sessions[alias].id);
                 continue;
             }
@@ -146,7 +154,11 @@ pub fn sessions(input: &str, username: &str, home: &std::path::Path) -> Result<V
     }
 
     let tree = SessionTree {
-        nodes: sessions.into_iter().map(Node::Session).chain(extra).collect(),
+        nodes: sessions
+            .into_iter()
+            .map(Node::Session)
+            .chain(extra)
+            .collect(),
         ..SessionTree::default()
     };
     for node in &tree.nodes {
@@ -165,11 +177,15 @@ fn session(host: &Host, username: &str, home: &std::path::Path) -> SessionConfig
         port: host.port.unwrap_or(22),
         ..SessionConfig::default()
     };
-    session.auth.key_path = host.identity_file.as_deref().filter(|path| !path.eq_ignore_ascii_case("none")).map(|path| {
-        path.strip_prefix("~/")
-            .map(|relative| home.join(relative).to_string_lossy().into_owned())
-            .unwrap_or_else(|| path.into())
-    });
+    session.auth.key_path = host
+        .identity_file
+        .as_deref()
+        .filter(|path| !path.eq_ignore_ascii_case("none"))
+        .map(|path| {
+            path.strip_prefix("~/")
+                .map(|relative| home.join(relative).to_string_lossy().into_owned())
+                .unwrap_or_else(|| path.into())
+        });
     session
 }
 
@@ -193,7 +209,13 @@ fn jump_endpoint(input: &str) -> Option<(Option<&str>, &str, Option<u16>)> {
     let port = if suffix.is_empty() {
         None
     } else {
-        Some(suffix.strip_prefix(':')?.parse::<u16>().ok().filter(|p| *p != 0)?)
+        Some(
+            suffix
+                .strip_prefix(':')?
+                .parse::<u16>()
+                .ok()
+                .filter(|p| *p != 0)?,
+        )
     };
     Some((user, host, port))
 }
@@ -221,13 +243,20 @@ fn inherit(host: &mut Host, options: &Host) {
     host.hostname = host.hostname.take().or_else(|| options.hostname.clone());
     host.port = host.port.or(options.port);
     host.user = host.user.take().or_else(|| options.user.clone());
-    host.identity_file = host.identity_file.take().or_else(|| options.identity_file.clone());
-    host.proxy_jump = host.proxy_jump.take().or_else(|| options.proxy_jump.clone());
+    host.identity_file = host
+        .identity_file
+        .take()
+        .or_else(|| options.identity_file.clone());
+    host.proxy_jump = host
+        .proxy_jump
+        .take()
+        .or_else(|| options.proxy_jump.clone());
 }
 
 fn fields(line: &str) -> Vec<String> {
     let line = line.trim_start();
-    let key_end = line.find(|ch: char| ch.is_ascii_whitespace() || ch == '=') 
+    let key_end = line
+        .find(|ch: char| ch.is_ascii_whitespace() || ch == '=')
         .unwrap_or(line.len());
     let (key, rest) = line.split_at(key_end);
     if key.is_empty() || key.starts_with('#') {
