@@ -186,6 +186,7 @@ export interface ConnectRequest {
   connId?: string;
   /** Terminal: cd here once the shell starts. */
   startDir?: string;
+  runPath?: string;
   cols: number;
   rows: number;
 }

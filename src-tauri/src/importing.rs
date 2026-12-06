@@ -64,8 +64,8 @@ fn read_source(
     home: Option<PathBuf>,
 ) -> Result<ParsedImport, String> {
     let nodes = match (source, path) {
-        (Source::Putty, None) => live_registry(true)?,
-        (Source::WinScp, None) => live_registry(false)?,
+        (Source::Putty, None) => return live_registry(true),
+        (Source::WinScp, None) => return live_registry(false),
         (Source::OpenSsh, path) => {
             let home = home.ok_or_else(|| "Could not find your home directory".to_string())?;
             let path = path.unwrap_or_else(|| home.join(".ssh/config"));
@@ -75,9 +75,9 @@ fn read_source(
         }
         (Source::Putty, Some(path)) => putty::parse_registry_export(&read_text(&path)?),
         (Source::WinScp, Some(path)) if extension(&path, "reg") => {
-            winscp::parse_registry_export(&read_text(&path)?)
+            return Ok(winscp::parse_registry_export(&read_text(&path)?));
         }
-        (Source::WinScp, Some(path)) => winscp::parse_ini(&read_text(&path)?),
+        (Source::WinScp, Some(path)) => return Ok(winscp::parse_ini(&read_text(&path)?)),
         (Source::FileZilla, Some(path)) => return filezilla::parse(&read_text(&path)?),
         (Source::SecureCrt, Some(path)) if path.is_dir() => {
             let mut result = ParsedImport::default();
@@ -104,9 +104,12 @@ fn read_source(
 }
 
 #[cfg(windows)]
-fn live_registry(is_putty: bool) -> Result<Vec<Node>, String> {
+fn live_registry(is_putty: bool) -> Result<ParsedImport, String> {
     (if is_putty {
-        putty::read_registry()
+        putty::read_registry().map(|nodes| ParsedImport {
+            nodes,
+            ..ParsedImport::default()
+        })
     } else {
         winscp::read_registry()
     })
@@ -114,7 +117,7 @@ fn live_registry(is_putty: bool) -> Result<Vec<Node>, String> {
 }
 
 #[cfg(not(windows))]
-fn live_registry(_: bool) -> Result<Vec<Node>, String> {
+fn live_registry(_: bool) -> Result<ParsedImport, String> {
     Err("Live registry import is available on Windows. Choose an exported file instead.".into())
 }
 

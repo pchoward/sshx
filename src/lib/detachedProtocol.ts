@@ -25,8 +25,9 @@ export type TerminalFrame =
 
 export type DetachedAction =
   | { type: "openFiles" | "focusMain" | "reconnect" | "disconnect" }
-  | { type: "openEditor" | "openTerminal"; path: string }
+  | { type: "openEditor" | "openTerminal" | "runFile"; path: string }
   | { type: "bookmark"; target: string | null; path: string }
+  | { type: "remotePath"; path: string }
   | { type: "follow"; on: boolean }
   | { type: "prompt"; id: number; answer: import("../api/types").PromptAnswer };
 

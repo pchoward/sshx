@@ -1,6 +1,6 @@
 import { isTauri } from "../api/backend";
 import { watchDetachedTerminal } from "../components/TerminalView";
-import { useApp } from "../store/app";
+import { rememberRemotePath, useApp } from "../store/app";
 import { detachedEvents, detachedPrefix, type DetachedAction, type DetachedSnapshot } from "./detachedProtocol";
 
 const openWindows = new Set<string>();
@@ -71,9 +71,11 @@ export async function detachTabWindow(id: string) {
         case "openFiles": void mainWindow.setFocus().catch(() => {}); void state.openLinkedSftp(id); break;
         case "openEditor": void mainWindow.setFocus().catch(() => {}); state.openEditor(id, action.path); break;
         case "openTerminal": void mainWindow.setFocus().catch(() => {}); state.openTerminalHere(id, action.path); break;
+        case "runFile": void mainWindow.setFocus().catch(() => {}); state.runRemoteFile(id, action.path); break;
         case "reconnect": state.reconnect(id); break;
         case "disconnect": state.disconnect(id); break;
         case "bookmark": state.toggleBookmark(action.target, action.path); break;
+        case "remotePath": rememberRemotePath(id, action.path); break;
         case "follow": state.setFollow(id, action.on); break;
         case "prompt": {
           if (state.prompts[0]?.tabId === id && state.prompts[0].id === action.id) {

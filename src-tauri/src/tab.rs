@@ -407,6 +407,13 @@ async fn run_terminal(
     lease: &Lease,
     cfg: &SessionConfig,
 ) -> End {
+    let initial = match initial_shell_command(req.start_dir.as_deref(), req.run_path.as_deref()) {
+        Ok(command) => command,
+        Err(error) => {
+            fail(ch, error.to_string(), String::new());
+            return End::Failed;
+        }
+    };
     let conn = &lease.conn;
     // Tag the shell so the cwd probe can find it (servers accepting LC_*).
     let tag = req.tab_id.clone();
@@ -437,10 +444,11 @@ async fn run_terminal(
             state: TabState::Connected,
         },
     );
-    if let Some(dir) = req.start_dir.as_deref().filter(|d| !d.is_empty()) {
-        // Leading space: kept out of bash history (HISTCONTROL=ignorespace).
-        let cmd = format!(" cd -- {} && clear\n", posix::shell_quote(dir));
-        let _ = shell.write(cmd.as_bytes()).await;
+    if let Some(command) = initial
+        && let Err(error) = shell.write(command.as_bytes()).await
+    {
+        fail(ch, error.to_string(), String::new());
+        return End::Failed;
     }
 
     let mut logger: Option<SessionLogger> = None;
@@ -581,6 +589,35 @@ async fn run_terminal(
     if gone { End::Lost } else { End::Closed }
 }
 
+fn initial_shell_command(
+    dir: Option<&str>,
+    run: Option<&str>,
+) -> sshx_core::Result<Option<String>> {
+    let dir = dir.filter(|dir| !dir.is_empty());
+    if dir
+        .into_iter()
+        .chain(run)
+        .any(|path| path.chars().any(char::is_control))
+        || run.is_some_and(|path| !path.starts_with('/'))
+    {
+        return Err(sshx_core::Error::Other(
+            "This path cannot be sent to the terminal".into(),
+        ));
+    }
+    let mut command = dir.map(|dir| format!(" cd -- {} && clear", posix::shell_quote(dir)));
+    if let Some(path) = run {
+        let quoted = posix::shell_quote(path);
+        match &mut command {
+            Some(command) => command.push_str(&format!(" && {quoted}")),
+            None => command = Some(format!(" {quoted}")),
+        }
+    }
+    Ok(command.map(|mut command| {
+        command.push('\n');
+        command
+    }))
+}
+
 async fn wait_close(cmds: &mut mpsc::UnboundedReceiver<TabCmd>) {
     loop {
         match cmds.recv().await {
@@ -621,4 +658,25 @@ fn start_log(state: &AppState, cfg: &SessionConfig) -> Option<SessionLogger> {
 /// Enter from the keyboard is CR; pasted or scripted input may send LF.
 fn is_enter(d: &[u8]) -> bool {
     d.iter().any(|b| *b == b'\r' || *b == b'\n')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::initial_shell_command;
+
+    #[test]
+    fn quotes_the_folder_and_executable_as_single_shell_arguments() {
+        let result = initial_shell_command(Some("/a b"), Some("/a b/it's a script")).unwrap();
+        assert_eq!(
+            result.as_deref(),
+            Some(" cd -- '/a b' && clear && '/a b/it'\\''s a script'\n")
+        );
+    }
+
+    #[test]
+    fn refuses_control_characters_and_relative_executables() {
+        assert!(initial_shell_command(None, Some("/path\nother")).is_err());
+        assert!(initial_shell_command(None, Some("relative")).is_err());
+        assert!(initial_shell_command(Some("/folder\x1b"), None).is_err());
+    }
 }

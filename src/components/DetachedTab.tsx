@@ -47,9 +47,11 @@ export function DetachedTab({ id }: { id: string }) {
     useApp.setState({
       reconnect: () => send({ type: "reconnect" }),
       disconnect: () => send({ type: "disconnect" }),
+      closeTab: () => void window.close(),
       openLinkedSftp: async () => send({ type: "openFiles" }),
       openEditor: (_tab, path) => send({ type: "openEditor", path }),
       openTerminalHere: (_tab, path) => send({ type: "openTerminal", path }),
+      runRemoteFile: (_tab, path) => send({ type: "runFile", path }),
       toggleBookmark: (target, path) => send({ type: "bookmark", target, path }),
       setFollow: (_tab, on) => send({ type: "follow", on }),
       answerPrompt: (id, answer) => send({ type: "prompt", id, answer }),
@@ -105,7 +107,9 @@ export function DetachedTab({ id }: { id: string }) {
     <div className="panes">
       {tab && <div className="pane" style={{ display: "flex" }}>
         {tab.kind === "terminal" ? <TerminalView tab={tab} active dark={dark} detached />
-          : tab.kind === "sftp" ? <SftpView tab={tab} active detached />
+          : tab.kind === "sftp" ? <SftpView tab={tab} active detached onRemotePath={(path) => {
+            void emitTo("main", detachedEvents.action, { id, action: { type: "remotePath", path } });
+          }} />
           : <EditorView tab={tab} active dark={dark} />}
         <TabOverlay tab={tab} />
       </div>}
