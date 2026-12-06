@@ -25,6 +25,7 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 
 use crate::error::{Error, Result};
 use crate::remote_fs::StopToken;
+use crate::scp::{self, Scp};
 use crate::transfer::Direction;
 
 pub const PART_SUFFIX: &str = ".filepart";
@@ -34,8 +35,74 @@ pub const PART_SUFFIX: &str = ".filepart";
 /// have holes in its last window: a resume starts this far before its end.
 pub const RESUME_BACKOFF: u64 = 8 * 1024 * 1024;
 
-/// An SFTP channel used for bulk copies, with what the server supports.
-pub struct XferChannel {
+/// A remote endpoint for queued file operations.
+pub struct XferChannel(Backend);
+
+enum Backend {
+    Sftp(SftpXfer),
+    Scp(Scp),
+}
+
+impl XferChannel {
+    pub(crate) async fn new(raw: RawSftpSession) -> Result<Self> {
+        Ok(Self(Backend::Sftp(SftpXfer::new(raw).await?)))
+    }
+
+    pub(crate) fn new_scp(client: Scp) -> Self {
+        Self(Backend::Scp(client))
+    }
+
+    pub async fn remote_size(&self, path: &str) -> Result<Option<u64>> {
+        Ok(self
+            .remote_attrs(path)
+            .await?
+            .map(|attrs| attrs.size.unwrap_or(0)))
+    }
+
+    pub async fn remote_attrs(&self, path: &str) -> Result<Option<FileAttributes>> {
+        match &self.0 {
+            Backend::Sftp(sftp) => sftp.remote_attrs(path).await,
+            Backend::Scp(client) => {
+                Ok(client
+                    .stat(path, true)
+                    .await?
+                    .map(|metadata| FileAttributes {
+                        size: Some(metadata.entry.size),
+                        uid: Some(metadata.uid),
+                        gid: Some(metadata.gid),
+                        permissions: metadata.entry.permissions,
+                        mtime: metadata
+                            .entry
+                            .mtime
+                            .and_then(|time| u32::try_from(time).ok()),
+                        ..FileAttributes::empty()
+                    }))
+            }
+        }
+    }
+
+    pub async fn mkdir(&self, path: &str) -> Result<()> {
+        match &self.0 {
+            Backend::Sftp(sftp) => sftp.mkdir(path).await,
+            Backend::Scp(client) => client.mkdir(path).await,
+        }
+    }
+
+    pub async fn remove(&self, path: &str) -> Result<()> {
+        match &self.0 {
+            Backend::Sftp(sftp) => sftp.remove(path).await,
+            Backend::Scp(client) => client.remove(path).await,
+        }
+    }
+
+    pub async fn close(&self) {
+        if let Backend::Sftp(sftp) = &self.0 {
+            sftp.close().await;
+        }
+    }
+}
+
+struct SftpXfer {
     pub(crate) raw: RawSftpSession,
     posix_rename: bool,
     /// Largest read/write the server accepts (`limits@openssh.com`);
@@ -49,9 +116,9 @@ pub const SAFE_CHUNK: u32 = 32 * 1024;
 /// Upper bound for auto-sized requests (OpenSSH allows 255 KiB).
 pub const MAX_CHUNK: u32 = 255 * 1024;
 
-impl XferChannel {
+impl SftpXfer {
     pub(crate) async fn new(raw: RawSftpSession) -> Result<Self> {
-        let v = raw.init().await.map_err(|_| Error::NoSftp)?;
+        let v = raw.init().await?;
         // Requests can wait behind a full pipeline on a slow link: allow more
         // than russh-sftp's 10 s default before calling the server dead.
         raw.set_timeout(60);
@@ -287,14 +354,19 @@ pub async fn copy_file(
     stop: &StopToken,
     progress: impl FnMut(u64),
 ) -> Result<Copied> {
-    match job.direction {
-        Direction::Upload => upload(ch, job, opts, limiter, stop, progress).await,
-        Direction::Download => download(ch, job, opts, limiter, stop, progress).await,
+    match (&ch.0, job.direction) {
+        (Backend::Sftp(sftp), Direction::Upload) => {
+            upload(sftp, job, opts, limiter, stop, progress).await
+        }
+        (Backend::Sftp(sftp), Direction::Download) => {
+            download(sftp, job, opts, limiter, stop, progress).await
+        }
+        (Backend::Scp(client), _) => scp::copy(client, job, opts, limiter, stop, progress).await,
     }
 }
 
 async fn upload(
-    ch: &XferChannel,
+    ch: &SftpXfer,
     job: &FileCopy,
     opts: &CopyOptions,
     limiter: &RateLimiter,
@@ -414,7 +486,7 @@ async fn upload(
 }
 
 async fn download(
-    ch: &XferChannel,
+    ch: &SftpXfer,
     job: &FileCopy,
     opts: &CopyOptions,
     limiter: &RateLimiter,
@@ -577,7 +649,7 @@ async fn download(
     })
 }
 
-fn set_local_mtime(path: &Path, t: SystemTime) {
+pub(crate) fn set_local_mtime(path: &Path, t: SystemTime) {
     let r = std::fs::File::options()
         .write(true)
         .open(path)
@@ -593,7 +665,7 @@ pub async fn remove_part(ch: Option<&XferChannel>, direction: Direction, dst: &s
     match direction {
         Direction::Upload => {
             if let Some(ch) = ch {
-                let _ = ch.raw.remove(part.as_str()).await;
+                let _ = ch.remove(&part).await;
             }
         }
         Direction::Download => {

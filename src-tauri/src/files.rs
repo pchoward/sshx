@@ -80,6 +80,7 @@ pub async fn fs_list(state: St<'_>, conn_id: String, path: String) -> Res<Listin
         parent: (path != "/").then(|| posix::parent(&path)),
         path,
         entries,
+        scp_fallback: fs.is_scp(),
     })
 }
 
@@ -195,6 +196,7 @@ pub async fn local_list(path: String) -> Res<Listing> {
     let dir = local_resolve(&path)?;
     let entries = local_fs::list(dir.clone()).await?;
     Ok(Listing {
+        scp_fallback: false,
         parent: dir.parent().map(|p| p.display().to_string()),
         path: dir.display().to_string(),
         entries,

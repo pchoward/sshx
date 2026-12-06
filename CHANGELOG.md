@@ -6,6 +6,7 @@
 - Added core PuTTY and WinSCP importers for Windows registry exports and live registry entries, plus WinSCP INI backups with nested folders.
 - Added core FileZilla and SecureCRT parsers, plus portable sshx session JSON with remapped IDs and jump routes.
 - Added session-tree Import and Export controls. Imports preview selectable sessions, preserve folders, include required jump hosts, and offer explicit keychain consent for supported saved passwords.
+- Added automatic SCP fallback when the server rejects the SFTP subsystem. The file browser shows a banner and uses the shared transfer queue for upload and download on the existing SSH connection.
 
 ## Phase 5 – Power features (2026-12-06)
 ### Connections

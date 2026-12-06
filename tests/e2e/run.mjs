@@ -32,6 +32,7 @@ writeFileSync(
           forwards: [{ id: sid(7), name: "ssh-inside", autoStart: true, kind: "local", bindHost: "127.0.0.1", bindPort: 25432, targetHost: "127.0.0.1", targetPort: 22 }],
         }),
         session(5, "via-jump", { host: "127.0.0.1", port: 22, jumpSession: sid(1), auth: { agent: false, password: true, keyboardInteractive: false } }),
+        session(8, "scp-only", { port: 2223 }),
       ] },
     ],
   }),
@@ -334,6 +335,37 @@ try {
     if (all) await js(`document.querySelector('[data-testid=conflict-all]').click()`);
     await js(`document.querySelector('[data-testid=conflict-ok]').click()`);
   };
+
+  await test("SCP fallback shows a banner and uploads and downloads through the queue", async () => {
+    await openSession("scp-only");
+    await acceptHostKey();
+    await answerPassword("testpass");
+    await waitConnected();
+    await ctrlAltS();
+    await one(".sftp-view[style*=flex] .scp-banner");
+    const dir = mkdtempSync(join(tmpdir(), "sshx-e2e-scp-"));
+    const source = join(dir, "src");
+    const destination = join(dir, "dst");
+    mkdirSync(source);
+    mkdirSync(destination);
+    const name = `e2e-scp-${process.pid}.txt`;
+    const body = "SCP fallback queue round trip";
+    writeFileSync(join(source, name), body);
+    await goPath("local", source);
+    await waitRows("local", name, (names) => names.includes(name));
+    await selectRow("local", name);
+    const before = await queueCount("done");
+    await key("local", "F5");
+    await waitTransfersDone(before + 1);
+    await waitRows("remote", name, (names) => names.includes(name));
+    await goPath("local", destination);
+    await selectRow("remote", name);
+    await key("remote", "F5");
+    await waitTransfersDone(before + 2);
+    if (readFileSync(join(destination, name), "utf8") !== body) throw new Error("SCP round trip changed the contents");
+    await closeActiveTab();
+    await closeActiveTab();
+  });
 
   await test("Ctrl+Alt+S opens the file browser in the shell's folder; follow terminal", async () => {
     await openSession("kc-save");

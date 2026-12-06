@@ -432,7 +432,115 @@ async fn browse_without_sftp_subsystem() {
         return;
     }
     let conn = connect(SCP_ONLY).await;
-    assert!(matches!(conn.browse().await, Err(Error::NoSftp)));
+    assert!(matches!(conn.open_sftp_session().await, Err(Error::NoSftp)));
+    let fs = conn.browse().await.unwrap();
+    assert!(fs.is_scp());
+    let fixtures = fs.list(FIX).await.unwrap();
+    assert!(fixtures.iter().any(|entry| entry.name == "hello.txt"));
+    let scratch = scratch(&fs).await;
+    let from = format!("{scratch}/.file with a 'quote'");
+    let to = format!("{scratch}/renamed file");
+    fs.write_file(&from, b"SCP file contents").await.unwrap();
+    assert_eq!(fs.read_file(&from, 32).await.unwrap(), b"SCP file contents");
+    assert!(
+        fs.list(&scratch)
+            .await
+            .unwrap()
+            .iter()
+            .any(|entry| entry.path == from && entry.hidden)
+    );
+    fs.rename(&from, &to).await.unwrap();
+    let link = format!("{scratch}/link");
+    fs.symlink(&link, &to).await.unwrap();
+    assert_eq!(
+        fs.stat(&link).await.unwrap().link_target.as_deref(),
+        Some(to.as_str())
+    );
+    fs.remove(&scratch, &StopToken::new()).await.unwrap();
+    assert!(!fs.exists(&scratch).await.unwrap());
+}
+
+#[tokio::test]
+async fn scp_queue_transport_resumes_upload_and_download() {
+    if server_missing(SCP_ONLY).await {
+        return;
+    }
+    let conn = connect(SCP_ONLY).await;
+    let fs = conn.browse().await.unwrap();
+    let scratch = scratch(&fs).await;
+    let channel = conn.open_xfer_channel().await.unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let local = temp.path().join("file.txt");
+    let downloaded = temp.path().join("downloaded.txt");
+    let segment = 8 * 1024 * 1024;
+    let mut content = vec![b'a'; segment];
+    content.extend_from_slice(b"tail");
+    tokio::fs::write(&local, &content).await.unwrap();
+    let remote = format!("{scratch}/queue file.txt");
+    let options = CopyOptions::default();
+    let limiter = RateLimiter::new(0);
+    let stopped = StopToken::new();
+    let mut upload = FileCopy {
+        direction: Direction::Upload,
+        src: local.to_string_lossy().into_owned(),
+        dst: remote.clone(),
+        mtime: None,
+        perms: None,
+        mode: WriteMode::Fresh,
+        known_good: 0,
+    };
+    let first = copy::copy_file(&channel, &upload, &options, &limiter, &stopped, |done| {
+        if done >= segment as u64 {
+            stopped.stop();
+        }
+    })
+    .await;
+    assert!(matches!(first, Err(Error::Stopped)), "{first:?}");
+    assert_eq!(
+        channel
+            .remote_size(&format!("{remote}.filepart"))
+            .await
+            .unwrap(),
+        Some(segment as u64)
+    );
+    upload.mode = WriteMode::ContinuePart;
+    upload.known_good = segment as u64;
+    let copied = copy::copy_file(
+        &channel,
+        &upload,
+        &options,
+        &limiter,
+        &StopToken::new(),
+        |_| {},
+    )
+    .await
+    .unwrap();
+    assert_eq!(copied.resumed_from, segment as u64);
+
+    let part = temp.path().join("downloaded.txt.filepart");
+    tokio::fs::write(&part, &content[..100]).await.unwrap();
+    let download = FileCopy {
+        direction: Direction::Download,
+        src: remote,
+        dst: downloaded.to_string_lossy().into_owned(),
+        mtime: None,
+        perms: None,
+        mode: WriteMode::ContinuePart,
+        known_good: 0,
+    };
+    let copied = copy::copy_file(
+        &channel,
+        &download,
+        &options,
+        &limiter,
+        &StopToken::new(),
+        |_| {},
+    )
+    .await
+    .unwrap();
+    assert_eq!(copied.resumed_from, 100);
+    assert_eq!(tokio::fs::read(downloaded).await.unwrap(), content);
+    fs.remove(&scratch, &StopToken::new()).await.unwrap();
 }
 
 #[tokio::test]

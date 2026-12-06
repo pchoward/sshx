@@ -130,6 +130,7 @@ class MemFs {
       path: p,
       parent: p === "/" ? null : p.slice(0, p.lastIndexOf("/")) || "/",
       entries: this.children(p).map((c) => this.entry(c)),
+      scpFallback: false,
     };
   }
   mkdir(path: string) {
