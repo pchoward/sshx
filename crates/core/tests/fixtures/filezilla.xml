@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<FileZilla3>
+  <Servers>
+    <Folder expanded="1">Work &amp; Lab
+      <Server>
+        <Host>web.example</Host><Port>2200</Port><Protocol>1</Protocol>
+        <User>deploy</User><Pass encoding="base64">dGVzdC1vbmx5</Pass>
+        <Name>Web</Name>
+      </Server>
+      <Folder expanded="1">Nested
+        <Server>
+          <Host>build.example</Host><Port>22</Port><Protocol>1</Protocol>
+          <Pass encoding="crypt">unreadable</Pass><Name>Build</Name>
+        </Server>
+      </Folder>
+      <Server><Host>ftp.example</Host><Port>21</Port><Protocol>0</Protocol><Name>FTP</Name></Server>
+    </Folder>
+  </Servers>
+</FileZilla3>

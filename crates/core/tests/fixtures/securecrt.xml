@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<VanDyke>
+  <key name="SecureCRT">
+    <key name="Sessions">
+      <key name="Operations">
+        <key name="Staging">
+          <value name="Hostname" type="string">staging.example</value>
+          <value name="Username" type="string">deploy</value>
+          <value name="Protocol Name" type="string">SSH2</value>
+          <value name="SSH2 Port" type="dword">00000898</value>
+          <value name="Password V2" type="string">fixture-encrypted</value>
+        </key>
+        <key name="Serial">
+          <value name="Hostname" type="string">serial.example</value>
+          <value name="Protocol Name" type="string">Serial</value>
+        </key>
+      </key>
+    </key>
+  </key>
+</VanDyke>

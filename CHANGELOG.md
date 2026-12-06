@@ -4,6 +4,7 @@
 
 - Added the core OpenSSH config importer for literal host aliases, including identity paths and saved-session jump chains. Fixture tests cover parsing, route resolution, and invalid jump routes.
 - Added core PuTTY and WinSCP importers for Windows registry exports and live registry entries, plus WinSCP INI backups with nested folders.
+- Added core FileZilla and SecureCRT parsers, plus portable sshx session JSON with remapped IDs and jump routes.
 
 ## Phase 5 – Power features (2026-12-06)
 ### Connections
