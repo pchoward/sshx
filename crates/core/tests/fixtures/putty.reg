@@ -1,0 +1,12 @@
+Windows Registry Editor Version 5.00
+
+[HKEY_CURRENT_USER\Software\SimonTatham\PuTTY\Sessions\Work%20Host]
+"HostName"="work.example"
+"UserName"="deploy"
+"PortNumber"=dword:000008ae
+"Protocol"="ssh"
+"PublicKeyFile"="C:\\keys\\work.ppk"
+
+[HKEY_CURRENT_USER\Software\SimonTatham\PuTTY\Sessions\NonSSH]
+"HostName"="console.example"
+"Protocol"="telnet"
