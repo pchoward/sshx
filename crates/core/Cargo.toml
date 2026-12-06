@@ -1,0 +1,20 @@
+[package]
+name = "sshx-core"
+description = "SSH/SFTP engine for sshx (no UI dependencies)"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+russh.workspace = true
+russh-sftp.workspace = true
+tokio.workspace = true
+async-trait.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+secrecy.workspace = true
+
+[dev-dependencies]
+anyhow.workspace = true
+totp-lite = "2"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }

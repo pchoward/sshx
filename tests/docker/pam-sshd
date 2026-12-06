@@ -1,0 +1,5 @@
+# Password first, then TOTP for users that have ~/.google_authenticator (nullok skips others).
+auth    required   pam_unix.so
+auth    required   pam_google_authenticator.so nullok
+account required   pam_unix.so
+session required   pam_unix.so

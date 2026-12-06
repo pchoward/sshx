@@ -132,8 +132,8 @@ These are static findings from the source; Phase 1 must prove them at runtime.
 | `diffie-hellman-group14-sha1` | ✓ `DH_G14_SHA1` (`russh/src/kex/mod.rs:306`), feature `kex-dh` |
 | `aes128-cbc` | ✓ feature `cipher-aes-cbc` (`russh/src/cipher/mod.rs:101`) |
 | `ssh-rsa` (SHA-1) host key / user key | ✓ feature `hash-sha1`, `key-rsa` |
-| PuTTY `.ppk` v2/v3 | ✗ **not supported** by russh / `ssh-key`. We need our own parser. Both formats are documented; v3 uses Argon2 for encrypted keys. This is small, self-contained, and testable with fixtures. |
+| PuTTY `.ppk` v2/v3 | ✓ **Correction (Phase 1):** `russh::keys::decode_secret_key` detects `PuTTY-User-Key-File-` and calls `ssh_key::PrivateKey::from_ppk` (`russh/src/keys/format/mod.rs:51-54`, feature `key-encryption`). Verified with plain and encrypted v2/v3 fixtures. The first draft of this doc wrongly said it was missing. |
 | Pipelined SFTP | ✓ `max_concurrent_reads/writes` in russh-sftp `File` |
 | SCP | ✗ no crate needed. SCP is a simple protocol over `exec "scp -t/-f"`, which we implement ourselves. |
 
-**Conclusion:** russh looks likely to pass the gate. The remaining risks are runtime interop with real old appliances (CBC+SHA1 with odd ordering) and Pageant on real Windows. Both need a Windows machine or CI runner to verify.
+**Conclusion:** russh passed the gate in Phase 1 (see `docs/decisions.md` D1). The remaining risks are runtime interop with real old appliances and Pageant on real Windows.

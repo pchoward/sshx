@@ -1,0 +1,4 @@
+# Test keys and scripts must keep LF line endings on Windows checkouts.
+tests/docker/keys/** -text
+*.sh text eol=lf
+tests/docker/** text eol=lf
