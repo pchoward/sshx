@@ -246,6 +246,20 @@ pub struct SessionTree {
     /// Highlighting rules for all terminals; `None` = the built-in defaults.
     #[serde(default)]
     pub highlights: Option<Vec<HighlightRule>>,
+    /// Folder bookmarks of the file browser.
+    #[serde(default)]
+    pub bookmarks: Vec<Bookmark>,
+}
+
+/// A bookmarked folder: on this computer (`target` = None) or on a server
+/// (`user@host:port`, shared by every session to that server).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Bookmark {
+    pub id: Uuid,
+    pub name: String,
+    pub path: String,
+    pub target: Option<String>,
 }
 
 impl SessionTree {

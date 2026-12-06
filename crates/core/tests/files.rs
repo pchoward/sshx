@@ -434,3 +434,153 @@ async fn browse_without_sftp_subsystem() {
     let conn = connect(SCP_ONLY).await;
     assert!(matches!(conn.browse().await, Err(Error::NoSftp)));
 }
+
+#[tokio::test]
+async fn chmod_chown_recursive() {
+    if server_missing(MODERN).await {
+        return;
+    }
+    let c = connect(MODERN).await;
+    let fs = c.browse().await.unwrap();
+    let d = scratch(&fs).await;
+    fs.mkdir(&format!("{d}/sub")).await.unwrap();
+    c.exec(&format!(
+        "cd {d} && printf a > a.txt && printf b > sub/b.txt && chmod 600 a.txt sub/b.txt && chmod 700 sub && ln -s /etc/passwd link"
+    ))
+    .await
+    .unwrap();
+    let stop = StopToken::new();
+    let mode = |p: &str| {
+        let fs = fs.clone();
+        let p = format!("{d}/{p}");
+        async move { fs.stat(&p).await.unwrap().permissions.unwrap() }
+    };
+
+    // Files only, into folders: group read added, owner execute cleared.
+    let ch = AttrChange {
+        mode: Some(ModeChange {
+            set: 0o040,
+            clear: 0o100,
+        }),
+        uid: None,
+        gid: None,
+    };
+    let r = fs
+        .change_attrs(
+            std::slice::from_ref(&d),
+            &ch,
+            Recurse::FilesOnly,
+            &stop,
+            |_| {},
+        )
+        .await
+        .unwrap();
+    assert_eq!((r.changed, r.failed), (2, 0), "{r:?}");
+    assert_eq!(mode("a.txt").await, 0o640);
+    assert_eq!(mode("sub/b.txt").await, 0o640);
+    assert_eq!(mode("sub").await, 0o700, "folder left alone");
+    // The symlink was skipped, so /etc/passwd is unchanged.
+    assert_eq!(
+        fs.stat("/etc/passwd").await.unwrap().permissions.unwrap() & 0o777,
+        0o644
+    );
+
+    // Group by name (tester is in staff), everything.
+    let (_, gid) = c.resolve_ids(None, Some("staff")).await.unwrap();
+    assert_eq!(gid, Some(50));
+    let r = fs
+        .change_attrs(
+            std::slice::from_ref(&d),
+            &AttrChange {
+                mode: None,
+                uid: None,
+                gid,
+            },
+            Recurse::All,
+            &stop,
+            |_| {},
+        )
+        .await
+        .unwrap();
+    assert_eq!(r.failed, 0, "{r:?}");
+    let listed = fs.list(&format!("{d}/sub")).await.unwrap();
+    assert_eq!(listed[0].group.as_deref(), Some("staff"));
+
+    // Owner root: not allowed for a normal user; reported, not fatal.
+    let (uid, _) = c.resolve_ids(Some("root"), None).await.unwrap();
+    assert_eq!(uid, Some(0));
+    let r = fs
+        .change_attrs(
+            &[format!("{d}/a.txt")],
+            &AttrChange {
+                mode: None,
+                uid,
+                gid: None,
+            },
+            Recurse::None,
+            &stop,
+            |_| {},
+        )
+        .await
+        .unwrap();
+    assert_eq!(r.failed, 1);
+    assert!(
+        r.errors[0].1.contains("ermission") || r.errors[0].1.contains("refused"),
+        "{r:?}"
+    );
+    assert!(c.resolve_ids(Some("no-such-user-x"), None).await.is_err());
+
+    fs.remove(&d, &stop).await.unwrap();
+}
+
+#[tokio::test]
+async fn sync_compare_walks_both_sides() {
+    use sshx_core::sync::{self, ActionKind, SyncMode, SyncOptions};
+    if server_missing(MODERN).await {
+        return;
+    }
+    let c = connect(MODERN).await;
+    let fs = c.browse().await.unwrap();
+    let d = scratch(&fs).await;
+    c.exec(&format!(
+        "cd {d} && mkdir -p keep gone && printf same > keep/same.txt && printf old > keep/changed.txt && touch -d '2020-01-01' keep/changed.txt keep/same.txt && printf x > gone/extra.txt && ln -s keep link"
+    ))
+    .await
+    .unwrap();
+    let local = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(local.path().join("keep/new")).unwrap();
+    std::fs::write(local.path().join("keep/same.txt"), "same").unwrap();
+    std::fs::write(local.path().join("keep/changed.txt"), "newer!").unwrap();
+    std::fs::write(local.path().join("keep/new/n.txt"), "n").unwrap();
+    // Same mtime as the remote copy.
+    let t = std::time::UNIX_EPOCH + Duration::from_secs(1_577_836_800);
+    std::fs::File::options()
+        .write(true)
+        .open(local.path().join("keep/same.txt"))
+        .unwrap()
+        .set_modified(t)
+        .unwrap();
+
+    let stop = StopToken::new();
+    let (ltree, _) = sync::walk_local(local.path(), &stop).await.unwrap();
+    let (rtree, skipped) = sync::walk_remote(&fs, &d, &stop).await.unwrap();
+    assert!(skipped.iter().any(|s| s.ends_with("/link")), "{skipped:?}");
+    let o = SyncOptions {
+        mode: SyncMode::Mirror,
+        ..Default::default()
+    };
+    let r = sync::diff(&ltree, &rtree, &o);
+    let got: Vec<(String, ActionKind)> =
+        r.actions.iter().map(|a| (a.path.clone(), a.kind)).collect();
+    assert_eq!(
+        got,
+        vec![
+            ("gone".into(), ActionKind::Delete),
+            ("keep/changed.txt".into(), ActionKind::Update),
+            ("keep/new".into(), ActionKind::Create),
+            ("keep/new/n.txt".into(), ActionKind::Create),
+        ]
+    );
+    assert_eq!(r.same, 1);
+    fs.remove(&d, &stop).await.unwrap();
+}

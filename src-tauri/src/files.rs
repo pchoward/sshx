@@ -95,6 +95,29 @@ pub async fn fs_remove(
     Ok(())
 }
 
+/// chmod / chown (owner and group by name or number), optionally recursive.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn fs_change_attrs(
+    state: St<'_>,
+    conn_id: String,
+    paths: Vec<String>,
+    mode: Option<sshx_core::ModeChange>,
+    owner: Option<String>,
+    group: Option<String>,
+    recurse: sshx_core::Recurse,
+    op_id: String,
+) -> Res<sshx_core::ChangeReport> {
+    let conn = state.conn(&conn_id)?;
+    let (uid, gid) = conn.resolve_ids(owner.as_deref(), group.as_deref()).await?;
+    let fs = conn.browse().await?;
+    let op = state.inner().start_op(&op_id);
+    let change = sshx_core::AttrChange { mode, uid, gid };
+    Ok(fs
+        .change_attrs(&paths, &change, recurse, &op.token, |_| {})
+        .await?)
+}
+
 #[tauri::command]
 pub async fn fs_dir_size(
     state: St<'_>,

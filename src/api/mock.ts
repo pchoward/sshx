@@ -6,6 +6,8 @@ import type {
   ForwardSpec,
   TunnelView,
   Uuid,
+  SyncAction,
+  Direction,
   ConflictChoice,
   FileEntry,
   Prompt,
@@ -47,6 +49,8 @@ interface MNode {
   mtime: number;
   mode: number;
   link?: string;
+  owner?: string;
+  group?: string;
 }
 
 class MemFs {
@@ -107,8 +111,8 @@ class MemFs {
       size: n.size,
       mtime: n.mtime,
       permissions: n.mode,
-      owner: this.owner,
-      group: this.owner,
+      owner: n.owner ?? this.owner,
+      group: n.group ?? this.owner,
       linkTarget: n.link ?? null,
       targetIsDir: !!target?.dir,
       hidden: name.startsWith("."),
@@ -430,6 +434,25 @@ export function mockBackend(): Backend {
     fsMkdir: async (_c, path) => remote.mkdir(path),
     fsRename: async (_c, from, to) => remote.rename(from, to),
     fsRemove: async (_c, paths) => paths.forEach((p) => remote.remove(p)),
+    fsChangeAttrs: async (_c, paths, c) => {
+      if (c.owner === "root") return { changed: 0, skipped: 0, failed: paths.length, errors: paths.map((p) => [p, "Permission denied"] as [string, string]) };
+      let changed = 0;
+      let skipped = 0;
+      for (const [k, n] of remote.nodes)
+        for (const p of paths) {
+          const inside = k.startsWith(p + "/") && c.recurse !== "none";
+          if (k !== p && !inside) continue;
+          if (n.link || (c.recurse === "filesOnly" && n.dir) || (c.recurse === "dirsOnly" && !n.dir)) {
+            skipped++;
+            continue;
+          }
+          if (c.mode) n.mode = ((n.mode & ~c.mode.clear) | c.mode.set) & 0o7777;
+          if (c.owner) n.owner = c.owner;
+          if (c.group) n.group = c.group;
+          changed++;
+        }
+      return { changed, skipped, failed: 0, errors: [] };
+    },
     fsDirSize: async (_c, path) => sizeOf(remote, path),
     termCwd: async (tabId) => cwd.get(tabId) ?? remote.home,
     termFollow: () => {},
@@ -457,6 +480,48 @@ export function mockBackend(): Backend {
       };
     },
     transferDiscard: (planId) => plans.delete(planId),
+    syncPlan: async (_c, localDir, remoteDir, dir, o, syncId) => {
+      const under = (fs: MemFs, root: string) =>
+        new Map([...fs.nodes].filter(([k]) => k.startsWith(root.replace(/\/$/, "") + "/") && !fs.nodes.get(k)!.link).map(([k, n]) => [k.slice(root.replace(/\/$/, "").length + 1), n]));
+      const [src, dst] = dir === "upload" ? [under(local, localDir), under(remote, remoteDir)] : [under(remote, remoteDir), under(local, localDir)];
+      const meta = (n: MNode) => ({ isDir: n.dir, size: n.size, mtime: n.mtime, perms: n.mode });
+      const actions: SyncAction[] = [];
+      let same = 0;
+      for (const [rel, n] of src) {
+        const d = dst.get(rel);
+        if (!d) actions.push({ path: rel, kind: "create", isDir: n.dir, src: meta(n), dst: null, reason: "Not at the destination" });
+        else if (!n.dir && (n.size !== d.size || Math.abs(n.mtime - d.mtime) > o.toleranceSecs)) {
+          const newerDst = d.mtime > n.mtime + o.toleranceSecs;
+          const copy = o.mode === "mirror" || !newerDst;
+          actions.push({ path: rel, kind: copy ? "update" : "keep", isDir: false, src: meta(n), dst: meta(d), reason: newerDst ? "Newer at the destination" : n.mtime > d.mtime ? "Newer in the source" : "Different size" });
+        } else if (!n.dir) same++;
+      }
+      if (o.mode === "mirror")
+        for (const [rel, n] of dst) if (!src.has(rel) && !actions.some((x) => x.kind === "delete" && rel.startsWith(x.path + "/")))
+          actions.push({ path: rel, kind: "delete", isDir: n.dir, src: null, dst: meta(n), reason: "Not in the source" });
+      actions.sort((x, y) => x.path.localeCompare(y.path));
+      syncs.set(syncId, { dir, localDir, remoteDir, actions, srcMap: src });
+      return { syncId, actions, same, skipped: [] };
+    },
+    syncApply: async (syncId, chosen, planId) => {
+      const sy = syncs.get(syncId);
+      syncs.delete(syncId);
+      if (!sy) throw { message: "This comparison is no longer available; compare again", detail: "" };
+      const picked = sy.actions.filter((_, i) => chosen.includes(i));
+      const dstFs = sy.dir === "upload" ? remote : local;
+      const dstRoot = sy.dir === "upload" ? sy.remoteDir : sy.localDir;
+      let deleted = 0;
+      for (const x of picked.filter((x) => x.kind === "delete")) {
+        dstFs.remove(dstRoot.replace(/\/$/, "") + "/" + x.path);
+        deleted++;
+      }
+      const items: [string, MNode][] = picked.filter((x) => x.kind === "create" || x.kind === "update").map((x) => [x.path, sy.srcMap.get(x.path)!]);
+      if (!items.length) return { deleted, deleteErrors: [], plan: null };
+      plans.set(planId, { dir: sy.dir, items, dest: dstRoot });
+      const files = items.filter(([, n]) => !n.dir);
+      return { deleted, deleteErrors: [], plan: { planId, files: files.length, totalBytes: files.reduce((t, [, n]) => t + n.size, 0), conflicts: 0, conflictExamples: [], skipped: [] } };
+    },
+    syncDiscard: (syncId) => syncs.delete(syncId),
     queueAdd: async (planId, choice) => {
       const plan = plans.get(planId);
       plans.delete(planId);
@@ -564,6 +629,7 @@ export function mockBackend(): Backend {
 
 // ---- mock tunnels: ports below 1024 on this computer fail like a real bind would ----
 let tunnels: TunnelView[] = [];
+const syncs = new Map<string, { dir: Direction; localDir: string; remoteDir: string; actions: SyncAction[]; srcMap: Map<string, MNode> }>();
 let tunnelSeq = 0;
 const connLabels = new Map<string, string>();
 const tunnelCbs = new Set<() => void>();

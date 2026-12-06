@@ -117,7 +117,8 @@ interface AppStore {
   /** Type into a terminal, or into all connected terminals in broadcast mode. */
   typeInto(tabId: string, data: string): void;
   /** Save global snippets / highlight rules (kept in the session file). */
-  saveTreeExtras(patch: Pick<SessionTree, "snippets" | "highlights">): void;
+  saveTreeExtras(patch: Pick<SessionTree, "snippets" | "highlights" | "bookmarks">): void;
+  toggleBookmark(target: string | null, path: string): void;
   /** Save a session's own snippets. */
   setSessionSnippets(sessionId: Uuid, snippets: Snippet[]): void;
   findOpen: boolean;
@@ -560,6 +561,12 @@ export const useApp = create<AppStore>((set, get) => {
       backend()
         .then((b) => b.sessionsSave(tree))
         .catch((e) => set({ error: `Could not save settings: ${e}` }));
+    },
+    toggleBookmark(target, path) {
+      const list = get().tree.bookmarks ?? [];
+      const hit = list.find((b) => b.target === target && b.path === path);
+      const name = path.split(/[\\/]/).filter(Boolean).pop() || path;
+      get().saveTreeExtras({ bookmarks: hit ? list.filter((b) => b !== hit) : [...list, { id: uuid(), name, path, target }] });
     },
     setSessionSnippets(sessionId, snippets) {
       persist(updateNode(get().tree.nodes, sessionId, (n) => (n.type === "session" ? { ...n, snippets } : n)));

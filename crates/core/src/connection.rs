@@ -377,6 +377,49 @@ impl Connection {
         )))
     }
 
+    /// Numeric ids for a user and a group name, looked up on the server
+    /// (`id -u`, `getent group`); numbers are taken as they are. SFTP v3
+    /// changes owners by id only.
+    pub async fn resolve_ids(
+        &self,
+        user: Option<&str>,
+        group: Option<&str>,
+    ) -> Result<(Option<u32>, Option<u32>)> {
+        async fn one(
+            c: &Connection,
+            name: Option<&str>,
+            cmd: &str,
+            what: &str,
+        ) -> Result<Option<u32>> {
+            let Some(n) = name.map(str::trim).filter(|n| !n.is_empty()) else {
+                return Ok(None);
+            };
+            if let Ok(id) = n.parse::<u32>() {
+                return Ok(Some(id));
+            }
+            let out = c
+                .exec(&cmd.replace("{}", &crate::fs::posix::shell_quote(n)))
+                .await?;
+            String::from_utf8_lossy(&out.stdout)
+                .trim()
+                .parse::<u32>()
+                .map(Some)
+                .map_err(|_| {
+                    Error::Other(format!("There is no {what} named \"{n}\" on the server"))
+                })
+        }
+        Ok((
+            one(self, user, "id -u -- {} 2>/dev/null", "user").await?,
+            one(
+                self,
+                group,
+                "getent group -- {} 2>/dev/null | cut -d: -f3",
+                "group",
+            )
+            .await?,
+        ))
+    }
+
     /// Run a command on its own channel and collect its output.
     pub async fn exec(&self, command: &str) -> Result<ExecOutput> {
         let mut ch = self.open_session_channel().await?;

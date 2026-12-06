@@ -6,12 +6,13 @@ RUN if [ -s /tmp/ca/extra.crt ]; then \
       sed -i 's#http://#https://#g' /etc/apt/sources.list.d/ubuntu.sources && \
       echo 'Acquire::https::CAInfo "/tmp/ca/extra.crt";' > /etc/apt/apt.conf.d/99extra-ca; fi
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-      openssh-server openssh-sftp-server libpam-google-authenticator procps microsocks tinyproxy \
+      openssh-server openssh-sftp-server libpam-google-authenticator procps microsocks tinyproxy sudo \
     && rm -rf /var/lib/apt/lists/* && mkdir -p /run/sshd
-# tester: password + keys + keyboard-interactive (one prompt)
+# tester: password + keys + keyboard-interactive (one prompt); also in group staff, sudo with its password
 # mfauser: keyboard-interactive only, two prompts (Password + Verification code)
 RUN useradd -m -s /bin/bash tester && echo 'tester:testpass' | chpasswd \
- && useradd -m -s /bin/bash mfauser && echo 'mfauser:mfapass' | chpasswd
+ && useradd -m -s /bin/bash mfauser && echo 'mfauser:mfapass' | chpasswd \
+ && usermod -aG staff tester && echo 'tester ALL=(ALL) ALL' > /etc/sudoers.d/tester && chmod 440 /etc/sudoers.d/tester
 COPY keys/authorized_keys /home/tester/.ssh/authorized_keys
 RUN chown -R tester:tester /home/tester/.ssh && chmod 700 /home/tester/.ssh && chmod 600 /home/tester/.ssh/authorized_keys \
  && printf 'JBSWY3DPEHPK3PXP\n" TOTP_AUTH\n" WINDOW_SIZE 17\n' > /home/mfauser/.google_authenticator \

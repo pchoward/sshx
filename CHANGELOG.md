@@ -17,6 +17,12 @@
 - **Highlighting**: regular-expression rules colour matching text in all terminals (display only). Defaults colour errors red and warnings amber; success words and IP addresses are ready to switch on. A dialog edits the rules with a live preview. Full-screen programs (vim, top) are left alone.
 - Tests: Vitest for matching, overlaps and bad patterns and for button text, and an E2E test (a button clicked with send-to-all runs in both terminals).
 
+### Files
+- **Permissions dialog** (file browser → Permissions…): read/write/execute for owner, group and others, set-user-ID / set-group-ID / sticky, octal field, owner and group by name or number. With several items, boxes that differ stay "mixed" and are left as they are on each item. **Recursive** for folders: files and folders, files only, or folders only. Symbolic links are skipped. Failures are listed per file.
+- **Bookmarks**: ☆ in the path bar (or Ctrl+D) bookmarks the folder; the ★ menu lists the bookmarks of that side (this computer, or that user@server). Stored in sessions.json.
+- **Compare and sync** (Compare… in the Commander layout): compares this computer's folder with the server's in either direction. **Update** copies new and newer files; **Mirror** also deletes files that are only on the destination. Files count as the same by size and modification time (±2 s) or by size only. A preview lists every difference with sizes, dates and the reason, each with a checkbox; nothing changes until you press Sync. Deletes run first, copies go through the transfer queue.
+- Tests: core unit tests for mode changes and the compare rules, integration tests (recursive chmod/chgrp on the test server, comparing real trees with links skipped), Vitest for the permission bits, and an E2E test (compare → sync → compare again finds nothing; chmod 600; bookmark and jump back).
+
 ### Tests (connections)
 - Proxy protocol unit tests, integration tests (two-hop jump chain with per-hop host key checks and SFTP through it, unreachable jump target, SOCKS5 and HTTP proxies with passwords against microsocks and tinyproxy in the test container), reconnect store tests, and E2E tests for reconnect after a killed connection and for a jump host session.
 

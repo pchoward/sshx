@@ -4,7 +4,7 @@
 
 import { createHmac } from "node:crypto";
 import net from "node:net";
-import { mkdtempSync, readFileSync, readdirSync, writeFileSync, existsSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -546,6 +546,72 @@ try {
     await waitFor("file browser", async () => !!(await panePath("remote")));
     await goPath("remote", "/tmp");
     await waitRows("remote", "one file per terminal", (n) => n.filter((x) => x.startsWith(`e2e-bc-${stamp}-`)).length === 2);
+    await js(`document.querySelectorAll('.tab-close').forEach(b=>b.click())`);
+    await sleep(500);
+  });
+
+  await test("files: compare and sync, permissions, bookmark", async () => {
+    const stamp = Date.now().toString(36);
+    const dir = `e2e-sync-${stamp}`;
+    const local = mkdtempSync(join(tmpdir(), "sshx-sync-"));
+    mkdirSync(join(local, "sub"));
+    writeFileSync(join(local, "a.txt"), "alpha\n");
+    writeFileSync(join(local, "sub", "b.txt"), "beta\n");
+    await ensureSftp();
+    await goPath("remote", "/tmp");
+    await key("remote", "F7");
+    await one(`${pane("remote")} .file-row.creating input`);
+    await commitInline(`${pane("remote")} .file-row.creating input`, dir);
+    await waitRows("remote", "sync folder", (n) => n.includes(dir));
+    await goPath("remote", `/tmp/${dir}`);
+    await goPath("local", local);
+
+    // Compare: 3 differences (a.txt, sub, sub/b.txt); sync uploads through the queue.
+    const before = await queueCount("done");
+    await js(`document.querySelector('[data-testid=open-sync]').click()`);
+    await js(`document.querySelector('[data-testid=sync-compare]').click()`);
+    await one("[data-testid=sync-list]");
+    const rows = await js(`return document.querySelectorAll('[data-testid=sync-list] .sync-row:not(.head)').length`);
+    if (rows !== 3) throw new Error(`expected 3 differences, got ${rows}`);
+    await shot("12-sync-preview");
+    await js(`document.querySelector('[data-testid=sync-run]').click()`);
+    await waitTransfersDone(before + 2);
+    await waitRows("remote", "synced files", (n) => n.includes("a.txt") && n.includes("sub"));
+
+    // Second compare: nothing left to do.
+    await js(`document.querySelector('[data-testid=open-sync]').click()`);
+    await js(`document.querySelector('[data-testid=sync-compare]').click()`);
+    await waitFor("in sync", async () => /already in sync/.test((await textOf(".modal")) ?? ""));
+    await clickText(".modal button", "Cancel");
+
+    // Permissions: a.txt → 600.
+    await selectRow("remote", "a.txt");
+    await js(
+      `const r=[...document.querySelectorAll(arguments[0]+' .file-row')].find(r=>r.dataset.name==='a.txt');
+       r.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,clientX:200,clientY:200}))`,
+      pane("remote"),
+    );
+    await clickText(".menu button", "Permissions…");
+    await one("[data-testid=perm-grid]");
+    await js(
+      `const i=document.querySelector('.modal input[aria-label=Octal]');
+       const set=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;
+       set.call(i,'600'); i.dispatchEvent(new Event('input',{bubbles:true}))`,
+    );
+    await shot("13-permissions");
+    await js(`document.querySelector('[data-testid=perm-apply]').click()`);
+    await waitFor("mode rw-------", async () =>
+      /rw-------/.test(await js(`return [...document.querySelectorAll(arguments[0]+' .file-row')].find(r=>r.dataset.name==='a.txt').innerText`, pane("remote"))),
+    );
+
+    // Bookmark this folder, leave, come back through the menu.
+    await js(`document.querySelector(arguments[0]+' .filelist').dispatchEvent(new KeyboardEvent('keydown',{key:'d',code:'KeyD',ctrlKey:true,bubbles:true}))`, pane("remote"));
+    await waitFor("bookmark on", async () => !!(await $(`${pane("remote")} [data-testid=bookmarks].on`)).length);
+    await goPath("remote", "/tmp");
+    await js(`document.querySelector(arguments[0]+' [data-testid=bookmarks]').click()`, pane("remote"));
+    await js(`[...document.querySelectorAll('.menu button')].find(b=>b.innerText.endsWith(arguments[0])).click()`, `— /tmp/${dir}`);
+    await waitFor("back at the bookmark", async () => (await panePath("remote")) === `/tmp/${dir}`);
+    await js(`document.querySelector(arguments[0]+' .filelist').dispatchEvent(new KeyboardEvent('keydown',{key:'d',code:'KeyD',ctrlKey:true,bubbles:true}))`, pane("remote"));
     await js(`document.querySelectorAll('.tab-close').forEach(b=>b.click())`);
     await sleep(500);
   });

@@ -202,6 +202,98 @@ impl RemoteFs {
         Ok(())
     }
 
+    /// chmod / chown, optionally into folders. Symlinks are skipped (SFTP
+    /// `setstat` would change their target) and never followed. Keeps going
+    /// after a failure; the report lists what failed.
+    pub async fn change_attrs(
+        &self,
+        paths: &[String],
+        change: &AttrChange,
+        recurse: Recurse,
+        stop: &StopToken,
+        mut progress: impl FnMut(u64),
+    ) -> Result<ChangeReport> {
+        let mut report = ChangeReport::default();
+        // (path, attrs, is a selected item)
+        let mut todo: Vec<(String, FileAttributes, bool)> = Vec::new();
+        for p in paths {
+            match self.raw.lstat(p.as_str()).await {
+                Ok(a) => todo.push((p.clone(), a.attrs, true)),
+                Err(e) => report.fail(p, Error::fs_sftp("change", p, e)),
+            }
+        }
+        while !todo.is_empty() {
+            stop.check()?;
+            // Apply to this batch in parallel (requests are pipelined).
+            let batch: Vec<_> = todo.drain(..todo.len().min(64)).collect();
+            let mut dirs = Vec::new();
+            let results = join_all(batch.iter().map(|(path, attrs, selected)| async move {
+                let kind = kind_of(attrs);
+                if kind == FileKind::Symlink {
+                    return Ok(false);
+                }
+                let wanted = match recurse {
+                    Recurse::FilesOnly => kind != FileKind::Dir,
+                    Recurse::DirsOnly => kind == FileKind::Dir,
+                    Recurse::None | Recurse::All => true,
+                };
+                if !(wanted || (*selected && recurse == Recurse::None)) {
+                    return Ok(false);
+                }
+                let new = change.attrs_for(attrs);
+                self.raw
+                    .setstat(path.as_str(), new)
+                    .await
+                    .map(|_| true)
+                    .map_err(|e| Error::fs_sftp("change", path, e))
+            }))
+            .await;
+            for ((path, attrs, _), r) in batch.into_iter().zip(results) {
+                match r {
+                    Ok(true) => report.changed += 1,
+                    Ok(false) => report.skipped += 1,
+                    Err(e) => report.fail(&path, e),
+                }
+                progress(report.changed + report.skipped + report.failed);
+                if recurse != Recurse::None && kind_of(&attrs) == FileKind::Dir {
+                    dirs.push(path);
+                }
+            }
+            for d in dirs {
+                stop.check()?;
+                match self.raw.opendir(d.as_str()).await {
+                    Ok(h) => {
+                        let h = h.handle;
+                        loop {
+                            match self.raw.readdir(h.clone()).await {
+                                Ok(n) => {
+                                    for f in n.files {
+                                        let name = f.filename.to_string();
+                                        if name != "." && name != ".." {
+                                            todo.push((posix::join(&d, &name), f.attrs, false));
+                                        }
+                                    }
+                                }
+                                Err(russh_sftp::client::error::Error::Status(s))
+                                    if s.status_code == StatusCode::Eof =>
+                                {
+                                    break;
+                                }
+                                Err(e) => {
+                                    report.fail(&d, Error::fs_sftp("open the folder", &d, e));
+                                    break;
+                                }
+                            }
+                        }
+                        let _ = self.raw.close(h).await;
+                    }
+                    Err(e) => report.fail(&d, Error::fs_sftp("open the folder", &d, e)),
+                }
+            }
+        }
+        Ok(report)
+    }
+
     pub async fn symlink(&self, link: &str, target: &str) -> Result<()> {
         // OpenSSH's sftp-server swaps the arguments of SSH_FXP_SYMLINK (a
         // long-standing quirk every client works around): target first.
@@ -327,5 +419,117 @@ fn entry(path: String, name: String, a: &FileAttributes, longname: Option<&str>)
         target_is_dir: false,
         hidden: name.starts_with('.'),
         name,
+    }
+}
+
+/// Permission bits to set and to clear: `new = (old & !clear) | set`.
+/// Bits in neither stay as they are (a "mixed" checkbox in the dialog).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModeChange {
+    pub set: u32,
+    pub clear: u32,
+}
+
+impl ModeChange {
+    pub fn apply(&self, old: u32) -> u32 {
+        ((old & !self.clear) | self.set) & 0o7777
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AttrChange {
+    pub mode: Option<ModeChange>,
+    /// Numeric ids (SFTP v3 has no names).
+    pub uid: Option<u32>,
+    pub gid: Option<u32>,
+}
+
+impl AttrChange {
+    fn attrs_for(&self, old: &FileAttributes) -> FileAttributes {
+        let mut a = FileAttributes::empty();
+        if let Some(m) = &self.mode {
+            a.permissions = Some(m.apply(old.permissions.unwrap_or(0)));
+        }
+        if self.uid.is_some() || self.gid.is_some() {
+            // SFTP sets both ids together.
+            a.uid = self.uid.or(old.uid);
+            a.gid = self.gid.or(old.gid);
+        }
+        a
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Recurse {
+    /// Only the selected items.
+    #[default]
+    None,
+    /// Selected items and everything in folders.
+    All,
+    FilesOnly,
+    DirsOnly,
+}
+
+#[derive(Debug, Clone, Default, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangeReport {
+    pub changed: u64,
+    /// Symlinks, and items the file/folder filter left out.
+    pub skipped: u64,
+    pub failed: u64,
+    /// The first failures: (path, reason).
+    pub errors: Vec<(String, String)>,
+}
+
+impl ChangeReport {
+    fn fail(&mut self, path: &str, e: Error) {
+        self.failed += 1;
+        if self.errors.len() < 20 {
+            let reason = match &e {
+                Error::Fs { reason, .. } => reason.clone(),
+                other => other.to_string(),
+            };
+            self.errors.push((path.to_owned(), reason));
+        }
+    }
+}
+
+#[cfg(test)]
+mod attr_tests {
+    use super::*;
+
+    #[test]
+    fn mode_change_keeps_mixed_bits() {
+        let m = ModeChange {
+            set: 0o040,
+            clear: 0o002,
+        };
+        assert_eq!(m.apply(0o606), 0o644);
+        assert_eq!(m.apply(0o4755), 0o4755);
+        let all = ModeChange {
+            set: 0o640,
+            clear: 0o7777,
+        };
+        assert_eq!(all.apply(0o4777), 0o640);
+    }
+
+    #[test]
+    fn owner_change_keeps_the_other_id() {
+        let c = AttrChange {
+            mode: None,
+            uid: None,
+            gid: Some(50),
+        };
+        let old = FileAttributes {
+            uid: Some(1000),
+            gid: Some(1000),
+            permissions: Some(0o644),
+            ..FileAttributes::empty()
+        };
+        let a = c.attrs_for(&old);
+        assert_eq!((a.uid, a.gid, a.permissions), (Some(1000), Some(50), None));
     }
 }

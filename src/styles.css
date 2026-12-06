@@ -322,3 +322,21 @@ button.icon.on.danger { color: var(--danger); background: rgba(229, 83, 75, .15)
 .hl-pattern { flex: 1; min-width: 240px; font-family: var(--mono, monospace); }
 .hl-problem { flex-basis: 100%; padding-left: 26px; }
 .hl-preview { background: var(--bg); border: 1px solid var(--border); padding: 6px 10px; border-radius: 4px; white-space: pre-wrap; }
+
+/* ---- permissions ---- */
+.perm-grid { display: grid; grid-template-columns: 80px repeat(3, 90px); gap: 4px 0; align-items: center; margin-bottom: 8px; }
+.perm-row { display: contents; }
+.perm-special { display: flex; gap: 16px; margin-bottom: 8px; }
+.perm-octal { width: 70px; font-family: var(--mono, monospace); margin-right: 10px; }
+
+/* ---- compare / sync ---- */
+.sync-paths { line-height: 1.8; }
+.sync-paths span { display: inline-block; width: 40px; color: var(--muted); }
+.sync-list { max-height: 50vh; overflow: auto; border: 1px solid var(--border); border-radius: 4px; }
+.sync-row { display: grid; grid-template-columns: 22px 64px minmax(160px, 3fr) minmax(130px, 1.4fr) minmax(130px, 1.4fr) minmax(120px, 1.4fr); gap: 8px; align-items: center; padding: 2px 8px; font-size: 12px; }
+.sync-row > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sync-row.head { position: sticky; top: 0; background: var(--panel, var(--bg)); font-weight: 600; border-bottom: 1px solid var(--border); }
+.sync-row:nth-child(odd):not(.head) { background: var(--bg); }
+.sync-row.delete .sync-kind { color: var(--danger); font-weight: 600; }
+.sync-row.create .sync-kind { color: var(--ok); }
+.sync-row.keep { opacity: .7; }

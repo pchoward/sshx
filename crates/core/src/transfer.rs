@@ -47,7 +47,7 @@ pub struct Plan {
 }
 
 impl Plan {
-    fn push(&mut self, item: PlanItem) {
+    pub fn push(&mut self, item: PlanItem) {
         if !item.is_dir {
             self.files += 1;
             self.total_bytes += item.size;
@@ -205,6 +205,7 @@ pub async fn plan_download(
 }
 
 /// Folders first in discovery order (parents precede children), then files.
-fn order(plan: &mut Plan) {
+/// Folders first (parents before children), then files.
+pub fn order(plan: &mut Plan) {
     plan.items.sort_by_key(|i| !i.is_dir);
 }

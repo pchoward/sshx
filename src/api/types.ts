@@ -74,6 +74,15 @@ export interface SessionTree {
   snippets?: Snippet[];
   /** Highlighting rules; absent = built-in defaults. */
   highlights?: HighlightRule[] | null;
+  bookmarks?: Bookmark[];
+}
+
+/** A folder bookmark; target null = this computer, else "user@host:port". */
+export interface Bookmark {
+  id: Uuid;
+  name: string;
+  path: string;
+  target: string | null;
 }
 
 export interface Snippet {
@@ -336,4 +345,59 @@ export interface TunnelView {
   sent: number;
   received: number;
   lastError: string | null;
+}
+
+// ---- chmod / chown ----
+/** Bits to set and to clear; others stay as they are. */
+export interface ModeChange {
+  set: number;
+  clear: number;
+}
+export type Recurse = "none" | "all" | "filesOnly" | "dirsOnly";
+export interface AttrRequest {
+  mode: ModeChange | null;
+  owner: string | null;
+  group: string | null;
+  recurse: Recurse;
+}
+export interface ChangeReport {
+  changed: number;
+  skipped: number;
+  failed: number;
+  errors: [string, string][];
+}
+
+// ---- folder compare / sync ----
+export type SyncMode = "update" | "mirror";
+export interface SyncOptions {
+  mode: SyncMode;
+  compare: "sizeAndTime" | "sizeOnly";
+  toleranceSecs: number;
+  includeHidden: boolean;
+}
+export interface SyncMeta {
+  isDir: boolean;
+  size: number;
+  mtime: number | null;
+  perms: number | null;
+}
+export type SyncActionKind = "create" | "update" | "delete" | "keep";
+export interface SyncAction {
+  path: string;
+  kind: SyncActionKind;
+  isDir: boolean;
+  src: SyncMeta | null;
+  dst: SyncMeta | null;
+  reason: string;
+}
+export interface SyncPreview {
+  syncId: string;
+  actions: SyncAction[];
+  same: number;
+  skipped: string[];
+}
+export interface SyncApplied {
+  deleted: number;
+  deleteErrors: [string, string][];
+  plan: PlanSummary | null;
 }

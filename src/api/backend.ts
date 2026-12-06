@@ -17,6 +17,11 @@ import type {
   QueueSnapshot,
   ForwardSpec,
   TunnelView,
+  AttrRequest,
+  ChangeReport,
+  SyncOptions,
+  SyncPreview,
+  SyncApplied,
   Prompt,
   PromptAnswer,
   SecretStatus,
@@ -48,6 +53,8 @@ export interface Backend {
   fsMkdir(connId: string, path: string): Promise<void>;
   fsRename(connId: string, from: string, to: string): Promise<void>;
   fsRemove(connId: string, paths: string[], opId: string): Promise<void>;
+  /** chmod / chown; owner and group by name or number. */
+  fsChangeAttrs(connId: string, paths: string[], change: AttrRequest, opId: string): Promise<ChangeReport>;
   fsDirSize(connId: string, path: string, opId: string): Promise<DirSize>;
   /** Working directory of a terminal tab's shell, if it can be found. */
   termCwd(tabId: string): Promise<string | null>;
@@ -64,6 +71,11 @@ export interface Backend {
   transferDiscard(planId: string): void;
   /** Queue a plan; `choice` answers its conflicts in advance (null = ask per file). */
   queueAdd(planId: string, choice: ConflictChoice | null): Promise<number>;
+  /** Compare a local and a remote folder (direction = which side is the source). */
+  syncPlan(connId: string, localDir: string, remoteDir: string, direction: Direction, options: SyncOptions, syncId: string): Promise<SyncPreview>;
+  /** Run the chosen preview actions: deletes now, copies as a plan for queueAdd. */
+  syncApply(syncId: string, chosen: number[], planId: string): Promise<SyncApplied>;
+  syncDiscard(syncId: string): void;
   queueSnapshot(): Promise<QueueSnapshot>;
   queuePause(ids: number[]): void;
   /** Resume paused items, retry failed ones. */
@@ -146,6 +158,7 @@ async function tauriBackend(): Promise<Backend> {
     fsMkdir: (connId, path) => invoke("fs_mkdir", { connId, path }),
     fsRename: (connId, from, to) => invoke("fs_rename", { connId, from, to }),
     fsRemove: (connId, paths, opId) => invoke("fs_remove", { connId, paths, opId }),
+    fsChangeAttrs: (connId, paths, c, opId) => invoke("fs_change_attrs", { connId, paths, ...c, opId }),
     fsDirSize: (connId, path, opId) => invoke("fs_dir_size", { connId, path, opId }),
     termCwd: (tabId) => invoke("term_cwd", { tabId }),
     termFollow: (tabId, on) => fire("term_follow", { tabId, on }),
@@ -161,6 +174,9 @@ async function tauriBackend(): Promise<Backend> {
       invoke("transfer_plan", { connId, direction, sources, destDir, planId }),
     transferDiscard: (planId) => fire("transfer_discard", { planId }),
     queueAdd: (planId, choice) => invoke("queue_add", { planId, choice }),
+    syncPlan: (connId, localDir, remoteDir, direction, options, syncId) => invoke("sync_plan", { connId, localDir, remoteDir, direction, options, syncId }),
+    syncApply: (syncId, chosen, planId) => invoke("sync_apply", { syncId, chosen, planId }),
+    syncDiscard: (syncId) => fire("sync_discard", { syncId }),
     queueSnapshot: () => invoke("queue_snapshot"),
     queuePause: (ids) => fire("queue_pause", { ids }),
     queueResume: (ids) => fire("queue_resume", { ids }),

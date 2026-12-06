@@ -45,6 +45,8 @@ pub struct AppState {
     pub ops: Mutex<HashMap<String, StopToken>>,
     pub plans: Mutex<HashMap<String, PlannedTransfer>>,
     pub tunnels: crate::tunnels::Tunnels,
+    /// Folder comparisons waiting for "Sync".
+    pub syncs: Mutex<HashMap<String, crate::sync::PendingSync>>,
     generation: AtomicU64,
 }
 
@@ -60,6 +62,7 @@ impl AppState {
             ops: Mutex::new(HashMap::new()),
             plans: Mutex::new(HashMap::new()),
             tunnels: Default::default(),
+            syncs: Mutex::new(HashMap::new()),
             generation: AtomicU64::new(1),
             log_dir,
             data_dir,

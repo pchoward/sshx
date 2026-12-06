@@ -6,6 +6,7 @@ mod files;
 mod prompts;
 mod queue;
 mod state;
+mod sync;
 mod tab;
 mod tunnels;
 
@@ -56,6 +57,7 @@ pub fn run() {
             files::fs_rename,
             files::fs_remove,
             files::fs_dir_size,
+            files::fs_change_attrs,
             files::term_cwd,
             files::term_follow,
             files::local_places,
@@ -75,6 +77,9 @@ pub fn run() {
             queue::queue_answer,
             queue::queue_settings,
             files::op_cancel,
+            sync::sync_plan,
+            sync::sync_apply,
+            sync::sync_discard,
             tunnels::tunnel_list,
             tunnels::tunnel_start,
             tunnels::tunnel_stop,

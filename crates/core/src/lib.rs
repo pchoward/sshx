@@ -19,6 +19,7 @@ pub mod remote_fs;
 pub mod secrets;
 pub mod sessions;
 pub mod shell;
+pub mod sync;
 pub mod transfer;
 pub mod tunnel;
 
@@ -31,5 +32,5 @@ pub use fs::{DirSize, FileEntry, FileKind};
 pub use hostkey::{HostKeyDecision, HostKeyInfo, HostKeyVerifier, PinnedFingerprints};
 pub use known_hosts::{HostKeyUi, KnownHostStatus, KnownHosts, KnownHostsVerifier};
 pub use negotiated::Negotiated;
-pub use remote_fs::{RemoteFs, StopToken};
+pub use remote_fs::{AttrChange, ChangeReport, ModeChange, Recurse, RemoteFs, StopToken};
 pub use shell::{PtyOptions, Shell, ShellEvent};

@@ -4,6 +4,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { backend } from "../api/backend";
 import type { FileEntry, LocalPlaces } from "../api/types";
+import { PermissionsDialog } from "./PermissionsDialog";
+import { SyncDialog } from "./SyncDialog";
 import { rememberRemotePath, useApp, type Tab } from "../store/app";
 import { useDrag } from "../lib/drag";
 import { baseName, isDirLike, joinPath } from "../lib/files";
@@ -23,6 +25,8 @@ export function SftpView({ tab, active }: { tab: Tab; active: boolean }) {
   const [places, setPlaces] = useState<LocalPlaces | null>(null);
   const [focus, setFocus] = useState<Side>("remote");
   const [remotePath, setRemotePath] = useState("");
+  const [perms, setPerms] = useState<FileEntry[] | null>(null);
+  const [syncOpen, setSyncOpen] = useState(false);
   const [localPath, setLocalPath] = useState("");
   const [nav, setNav] = useState<{ path: string; seq: number } | undefined>();
   const [osOver, setOsOver] = useState(false);
@@ -73,7 +77,9 @@ export function SftpView({ tab, active }: { tab: Tab; active: boolean }) {
       rename: async (f, t) => (await b).fsRename(connId, f, t),
       remove: async (ps, op) => (await b).fsRemove(connId, ps, op),
       dirSize: async (p, op) => (await b).fsDirSize(connId, p, op),
+      bookmarkKey: tab.info ? `${tab.info.username}@${tab.info.host}:${tab.info.port}` : "remote",
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [connId]);
 
   const localSrc = useMemo<FsSource | null>(() => {
@@ -89,6 +95,7 @@ export function SftpView({ tab, active }: { tab: Tab; active: boolean }) {
       rename: async (f, t) => (await b).localRename(f, t),
       remove: async (ps, op) => (await b).localRemove(ps, op),
       dirSize: async (p, op) => (await b).localDirSize(p, op),
+      bookmarkKey: null,
       places: [
         { label: "Home", path: places.home },
         ...places.roots.map((r) => ({ label: r, path: r })),
@@ -224,6 +231,11 @@ export function SftpView({ tab, active }: { tab: Tab; active: boolean }) {
             <IconUpload /> Upload…
           </button>
         )}
+        {commander && (
+          <button disabled={!connId || !remotePath || !localPath} onClick={() => setSyncOpen(true)} title="Compare this computer's folder with the server's, then sync" data-testid="open-sync">
+            Compare…
+          </button>
+        )}
         <button disabled={!connId || !remotePath} onClick={() => a.openTerminalHere(tab.id, remotePath)} title="Open a terminal in this server folder">
           <IconTerminal /> Terminal here
         </button>
@@ -257,6 +269,7 @@ export function SftpView({ tab, active }: { tab: Tab; active: boolean }) {
             send={commander ? { label: "Download", run: (ps) => download(ps) } : { label: "Download to…", run: downloadTo }}
             actions={[
               ...(commander ? [{ label: "Download to…", run: downloadTo }] : []),
+              { label: "Permissions…", run: (_ps: string[], es: FileEntry[]) => es.length && setPerms(es) },
               {
                 label: "Open terminal here",
                 folderLevel: true,
@@ -275,6 +288,10 @@ export function SftpView({ tab, active }: { tab: Tab; active: boolean }) {
           <div className="filepane placeholder">{tab.state === "connected" ? "Opening the file browser…" : ""}</div>
         )}
       </div>
+      {perms && connId && <PermissionsDialog connId={connId} entries={perms} onClose={() => setPerms(null)} />}
+      {syncOpen && connId && (
+        <SyncDialog connId={connId} localDir={localPath} remoteDir={remotePath} server={tab.info ? `${tab.info.username}@${tab.info.host}` : "server"} onClose={() => setSyncOpen(false)} />
+      )}
     </div>
   );
 }
