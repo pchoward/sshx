@@ -1,0 +1,76 @@
+name: CI
+
+on:
+  push:
+    branches: [main, "claude/**", "phase-**"]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  linux:
+    name: Linux (lint + integration tests)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Start test SSH server
+        run: |
+          docker compose -f tests/docker/compose.yml up -d --build
+          for p in 2221 2222 2223; do
+            for i in $(seq 1 30); do (echo > /dev/tcp/127.0.0.1/$p) 2>/dev/null && break; sleep 1; done
+          done
+      - name: Tests
+        run: cargo test --workspace
+        env:
+          SSHX_REQUIRE_IT: "1"
+      - name: Server logs
+        if: failure()
+        run: docker compose -f tests/docker/compose.yml logs
+
+  windows-agents:
+    name: Windows (OpenSSH agent + Pageant)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Load test key into the Windows OpenSSH agent
+        shell: pwsh
+        run: |
+          Set-Service ssh-agent -StartupType Manual
+          Start-Service ssh-agent
+          $k = Join-Path $env:RUNNER_TEMP 'id_ed25519'
+          Copy-Item tests/docker/keys/id_ed25519 $k
+          icacls $k /inheritance:r /grant:r "$($env:USERNAME):(R)" | Out-Null
+          ssh-add $k
+          ssh-add -l
+      - name: Start Pageant with the test key
+        shell: pwsh
+        run: |
+          choco install putty.install -y --no-progress | Out-Null
+          $pageant = Join-Path $env:ProgramFiles 'PuTTY\pageant.exe'
+          $ppk = (Resolve-Path tests/docker/keys/id_ed25519.v3.ppk).Path
+          Start-Process -FilePath $pageant -ArgumentList "`"$ppk`""
+          Start-Sleep -Seconds 5
+          Get-Process pageant
+      - name: Unit + agent tests
+        run: cargo test -p sshx-core --lib --test agent_inproc -- --nocapture
+        env:
+          SSHX_TEST_WINDOWS_AGENT: "1"
+          SSHX_TEST_PAGEANT: "1"
+
+  macos:
+    name: macOS (unit + agent tests)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test -p sshx-core --lib --test agent_inproc

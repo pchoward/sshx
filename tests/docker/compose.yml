@@ -1,0 +1,9 @@
+# docker compose -f tests/docker/compose.yml up -d --build
+services:
+  sshd:
+    build: .
+    image: sshx-test-sshd
+    ports:
+      - "127.0.0.1:2221:22"     # modern: password, keys, kbd-interactive, MFA user
+      - "127.0.0.1:2222:2222"   # legacy-only algorithms
+      - "127.0.0.1:2223:2223"   # no SFTP subsystem (SCP/exec only)
