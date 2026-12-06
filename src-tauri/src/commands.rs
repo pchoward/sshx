@@ -41,6 +41,7 @@ pub fn sessions_load(state: St<'_>) -> Res<SessionTree> {
 /// Save the tree; secrets of sessions that disappeared are removed from the keychain.
 #[tauri::command]
 pub fn sessions_save(state: St<'_>, tree: SessionTree) -> Res<()> {
+    let _write = state.session_write.lock().unwrap();
     let before: HashSet<Uuid> = state
         .sessions
         .load()

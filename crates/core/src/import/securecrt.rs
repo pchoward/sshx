@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use uuid::Uuid;
 
-use super::ParsedImport;
+use super::{ParsedImport, validate_xml};
 use crate::sessions::{Folder, Node, SessionConfig};
 
 #[derive(Default, Deserialize)]
@@ -43,6 +43,7 @@ struct Setting {
 }
 
 pub fn parse_xml(input: &str) -> Result<ParsedImport, String> {
+    validate_xml(input, "SecureCRT export")?;
     let document: Xml =
         quick_xml::de::from_str(input).map_err(|_| "Invalid SecureCRT export XML".to_string())?;
     let mut parsed = ParsedImport::default();

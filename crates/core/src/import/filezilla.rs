@@ -5,7 +5,7 @@ use secrecy::SecretString;
 use serde::Deserialize;
 use uuid::Uuid;
 
-use super::ParsedImport;
+use super::{ParsedImport, validate_xml};
 use crate::sessions::{Folder, Node, SessionConfig};
 
 #[derive(Deserialize)]
@@ -53,6 +53,7 @@ struct Password {
 }
 
 pub fn parse(input: &str) -> Result<ParsedImport, String> {
+    validate_xml(input, "FileZilla Site Manager")?;
     let document: Document = quick_xml::de::from_str(input)
         .map_err(|_| "Invalid FileZilla Site Manager XML".to_string())?;
     let mut result = ParsedImport::default();
