@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { backend } from "../api/backend";
 import { onTransfersFinished, useQueue } from "./queue";
+import { readTerminalScheme, storeTerminalScheme, type TerminalScheme } from "../lib/terminalSchemes";
 import type {
   AppInfo,
   CmdError,
@@ -111,6 +112,7 @@ interface AppStore {
   editing: { session: SessionConfig; isNew: boolean; parentId: Uuid | null } | null;
   confirm: ConfirmRequest | null;
   theme: Theme;
+  terminalScheme: TerminalScheme | null;
   sidebarCollapsed: boolean;
   /** Snippet button bar above the terminal. */
   buttonBar: boolean;
@@ -178,6 +180,7 @@ interface AppStore {
 
   askConfirm(c: ConfirmRequest | null): void;
   setTheme(t: Theme): void;
+  setTerminalScheme(scheme: TerminalScheme | null): void;
   toggleSidebar(): void;
   setFindOpen(open: boolean): void;
   setError(e: string | null): void;
@@ -234,6 +237,7 @@ export const useApp = create<AppStore>((set, get) => {
     editing: null,
     confirm: null,
     theme: (localStorage.getItem("sshx.theme") as Theme) || "system",
+    terminalScheme: readTerminalScheme(),
     sidebarCollapsed: false,
     buttonBar: localStorage.getItem("sshx.buttonBar") === "1",
     broadcast: false,
@@ -610,6 +614,10 @@ export const useApp = create<AppStore>((set, get) => {
     setTheme(theme) {
       localStorage.setItem("sshx.theme", theme);
       set({ theme });
+    },
+    setTerminalScheme(terminalScheme) {
+      storeTerminalScheme(terminalScheme);
+      set({ terminalScheme });
     },
 
     toggleButtonBar() {

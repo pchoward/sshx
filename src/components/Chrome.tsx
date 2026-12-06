@@ -5,6 +5,7 @@ import { MAX_RETRIES, useApp, type Tab } from "../store/app";
 import { parseTarget } from "../lib/tree";
 import { beginPointerDrag, consumeDragClick, useDrag } from "../lib/drag";
 import { IconBroadcast, IconButtons, IconFiles, IconPlay, IconRecord, IconRefresh, IconSearch, IconSidebar, IconStop, IconTheme } from "./Icons";
+import { AppearanceDialog } from "./AppearanceDialog";
 
 export function Toolbar() {
   const [host, setHost] = useState("");
@@ -12,7 +13,7 @@ export function Toolbar() {
   const [port, setPort] = useState("22");
   const a = useApp.getState();
   const active = useApp((s) => s.tabs.find((t) => t.id === s.activeTabId));
-  const theme = useApp((s) => s.theme);
+  const [appearance, setAppearance] = useState(false);
   const buttonBar = useApp((s) => s.buttonBar);
   const broadcast = useApp((s) => s.broadcast);
 
@@ -87,11 +88,13 @@ export function Toolbar() {
       <button className="icon" title="Find in scrollback (Ctrl+Shift+F)" disabled={!active || active.kind !== "terminal"} onClick={() => a.setFindOpen(true)}><IconSearch /></button>
       <button
         className="icon"
-        title={`Theme: ${theme}`}
-        onClick={() => a.setTheme(theme === "system" ? "dark" : theme === "dark" ? "light" : "system")}
+        title="Appearance"
+        aria-label="Appearance"
+        onClick={() => setAppearance(true)}
       >
         <IconTheme />
       </button>
+      {appearance && <AppearanceDialog onClose={() => setAppearance(false)} />}
     </div>
   );
 }
