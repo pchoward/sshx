@@ -110,6 +110,8 @@ interface AppStore {
   tabs: Tab[];
   activeTabId: string | null;
   split: PaneSplit | null;
+  detached: ReadonlySet<string>;
+  editorReloads: Readonly<Record<string, number>>;
   prompts: Prompt[];
   editing: { session: SessionConfig; isNew: boolean; parentId: Uuid | null } | null;
   confirm: ConfirmRequest | null;
@@ -173,6 +175,8 @@ interface AppStore {
   splitWith(id: string, direction: SplitDirection): void;
   resizeSplit(ratio: number): void;
   closeSplit(): void;
+  detachTab(id: string): void;
+  reattachTab(id: string): void;
   reconnect(id: string): void;
   /** Stop auto-reconnecting; the tab stays, with its Reconnect button. */
   cancelReconnect(id: string): void;
@@ -203,6 +207,7 @@ export const errInfo = (e: unknown): { message: string; detail: string } =>
 const defaultTerminal = newSession().terminal;
 
 function activate(state: AppStore, id: string) {
+  if (state.detached.has(id)) return { activeTabId: state.activeTabId, split: state.split };
   return { activeTabId: id, split: focusPane(state.split, state.activeTabId, id) };
 }
 
@@ -243,6 +248,8 @@ export const useApp = create<AppStore>((set, get) => {
     tabs: [],
     activeTabId: null,
     split: null,
+    detached: new Set(),
+    editorReloads: {},
     prompts: [],
     editing: null,
     confirm: null,
@@ -521,8 +528,9 @@ export const useApp = create<AppStore>((set, get) => {
         const idx = s.tabs.findIndex((t) => t.id === id);
         const tabs = s.tabs.filter((t) => t.id !== id);
         const partner = s.split?.first === id ? s.split.second : s.split?.second === id ? s.split.first : null;
+        const local = tabs.filter((tab) => !s.detached.has(tab.id));
         const activeTabId = s.activeTabId === id
-          ? (partner ?? tabs[Math.min(idx, tabs.length - 1)]?.id ?? null)
+          ? (partner ?? local[Math.min(idx, local.length - 1)]?.id ?? null)
           : s.activeTabId;
         // A browser that followed this terminal can't any more.
         const unlinked = tabs.map((t) => (t.linkedTo === id ? { ...t, linkedTo: undefined, follow: false } : t));
@@ -538,11 +546,23 @@ export const useApp = create<AppStore>((set, get) => {
 
     activateTab: (id) => set((s) => s.activeTabId === id ? s : activate(s, id)),
     splitWith: (id, direction) => set((s) => {
-      if (!s.activeTabId || !s.tabs.some((tab) => tab.id === id)) return s;
+      if (!s.activeTabId || s.detached.has(id) || !s.tabs.some((tab) => tab.id === id)) return s;
       return { split: createSplit(s.split, direction, s.activeTabId, id) };
     }),
     resizeSplit: (ratio) => set((s) => s.split ? { split: { ...s.split, ratio: splitRatio(ratio) } } : s),
     closeSplit: () => set({ split: null }),
+    detachTab: (id) => set((s) => {
+      const detached = new Set(s.detached).add(id);
+      const partner = s.split?.first === id ? s.split.second : s.split?.second === id ? s.split.first : null;
+      const fallback = partner ?? s.tabs.find((tab) => !detached.has(tab.id))?.id ?? null;
+      return { detached, split: partner ? null : s.split, activeTabId: s.activeTabId === id ? fallback : s.activeTabId };
+    }),
+    reattachTab: (id) => set((s) => {
+      const detached = new Set(s.detached);
+      detached.delete(id);
+      const editorReloads = { ...s.editorReloads, [id]: (s.editorReloads[id] ?? 0) + 1 };
+      return { detached, editorReloads, activeTabId: id, split: focusPane(s.split, s.activeTabId, id) };
+    }),
 
     reconnect(id) {
       const t = get().tabs.find((x) => x.id === id);
