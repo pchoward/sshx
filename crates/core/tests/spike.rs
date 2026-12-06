@@ -255,6 +255,33 @@ async fn password_auth_and_wrong_password() {
     assert!(err.to_string().starts_with("Authentication failed"));
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn missing_agent_falls_through_to_next_method() {
+    if server_missing(MODERN).await {
+        return;
+    }
+    let gone = AgentSource::UnixSocket("/nonexistent/sshx-agent.sock".into());
+    let conn = connect(
+        MODERN,
+        "tester",
+        vec![
+            AuthMethod::Agent(gone.clone()),
+            AuthMethod::Password(secret("testpass")),
+        ],
+    )
+    .await
+    .unwrap();
+    assert_eq!(whoami(&conn).await, "tester");
+
+    // On its own, the agent error is reported as such.
+    let err = connect(MODERN, "tester", vec![AuthMethod::Agent(gone)])
+        .await
+        .err()
+        .expect("must fail");
+    assert!(matches!(err, Error::Agent(_)), "{err:?}");
+}
+
 #[tokio::test]
 async fn private_key_formats() {
     if server_missing(MODERN).await {
@@ -504,6 +531,41 @@ async fn legacy_only_server() {
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
+async fn negotiated_algorithms_are_reported() {
+    if server_missing(MODERN).await || server_missing(LEGACY).await {
+        return;
+    }
+    let conn = connect(
+        MODERN,
+        "tester",
+        vec![AuthMethod::Password(secret("testpass"))],
+    )
+    .await
+    .unwrap();
+    let n = conn.negotiated().expect("modern").clone();
+    assert!(
+        n.kex.contains("curve25519") || n.kex.contains("mlkem"),
+        "{n:?}"
+    );
+    assert_eq!(n.host_key, "ssh-ed25519", "{n:?}");
+    assert!(!n.cipher.contains("cbc"), "{n:?}");
+
+    let conn = connect_with(
+        LEGACY,
+        "tester",
+        vec![AuthMethod::Password(secret("testpass"))],
+        AlgorithmProfile::Legacy,
+        Arc::new(NoPrompter),
+    )
+    .await
+    .unwrap();
+    let n = conn.negotiated().expect("legacy");
+    assert_eq!(n.kex, "diffie-hellman-group14-sha1", "{n:?}");
+    assert!(n.cipher.ends_with("-cbc"), "{n:?}");
+    assert_eq!(n.mac, "hmac-sha1", "{n:?}");
+}
+
+#[tokio::test]
 async fn host_key_rejection_blocks_connection() {
     if server_missing(MODERN).await {
         return;
@@ -561,4 +623,48 @@ async fn server_without_sftp_reports_no_sftp() {
     assert!(matches!(err, Error::NoSftp), "{err:?}");
     // the connection survives the failed subsystem request
     assert_eq!(whoami(&conn).await, "tester");
+}
+
+#[tokio::test]
+async fn ask_password_retries_then_succeeds() {
+    if server_missing(MODERN).await {
+        return;
+    }
+    struct P(Mutex<u32>);
+    #[async_trait]
+    impl Prompter for P {
+        async fn keyboard_interactive(
+            &self,
+            _: &KbdInteractiveRequest,
+        ) -> Option<Vec<SecretString>> {
+            None
+        }
+        async fn key_passphrase(&self, _: &str, _: u32) -> Option<SecretString> {
+            None
+        }
+        async fn password(&self, who: &str, attempt: u32) -> Option<SecretString> {
+            assert!(who.starts_with("tester@"));
+            *self.0.lock().unwrap() = attempt;
+            Some(secret(if attempt == 1 { "typo" } else { "testpass" }))
+        }
+    }
+    // Plain password auth, and PAM's keyboard-interactive "Password:" prompt,
+    // which must be routed to the same password dialog (not the generic one).
+    for methods in [
+        vec![AuthMethod::AskPassword],
+        vec![AuthMethod::KeyboardInteractive, AuthMethod::AskPassword],
+    ] {
+        let p = Arc::new(P(Mutex::new(0)));
+        let conn = connect_with(
+            MODERN,
+            "tester",
+            methods,
+            AlgorithmProfile::Modern,
+            p.clone(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(whoami(&conn).await, "tester");
+        assert_eq!(*p.0.lock().unwrap(), 2);
+    }
 }
