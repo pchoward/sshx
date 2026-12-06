@@ -111,6 +111,8 @@ const stateLabel: Record<Tab["state"], string> = {
 export function TabBar() {
   const tabs = useApp((s) => s.tabs);
   const activeId = useApp((s) => s.activeTabId);
+  const split = useApp((s) => s.split);
+  const [paneMenu, setPaneMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   const over = useDrag((s) => s.over);
   const a = useApp.getState();
 
@@ -149,6 +151,7 @@ export function TabBar() {
           role="tab"
           data-tab-id={t.id}
           aria-selected={t.id === activeId}
+          tabIndex={t.id === activeId ? 0 : -1}
           className={`tab${t.id === activeId ? " active" : ""}${over === `tab|${t.id}|before` ? " drop-before" : ""}${over === `tab|${t.id}|after` ? " drop-after" : ""}`}
           onPointerDown={(e) => {
             if (e.button === 1) {
@@ -156,8 +159,20 @@ export function TabBar() {
               a.closeTab(t.id);
               return;
             }
+            if (e.button !== 0) return;
             a.activateTab(t.id);
             startDrag(e, t.id, t.title);
+          }}
+          onContextMenu={(event) => {
+            event.preventDefault();
+            setPaneMenu({ id: t.id, x: Math.min(event.clientX, window.innerWidth - 210), y: event.clientY });
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+              event.preventDefault();
+              const rect = event.currentTarget.getBoundingClientRect();
+              setPaneMenu({ id: t.id, x: Math.min(rect.left, window.innerWidth - 210), y: rect.bottom });
+            }
           }}
           onClick={() => consumeDragClick()}
           title={t.kind === "editor" ? `${t.edit?.path}${t.dirty ? " (unsaved)" : ""}` : `${t.title} — ${t.kind === "sftp" ? "files, " : ""}${stateLabel[t.state]}`}
@@ -171,6 +186,24 @@ export function TabBar() {
           <button className="tab-close" title="Close" onPointerDown={(e) => e.stopPropagation()} onClick={() => a.closeTab(t.id)}>×</button>
         </div>
       ))}
+      {paneMenu && <>
+        <div className="menu-backdrop" onClick={() => setPaneMenu(null)} />
+        <div className="menu" style={{ left: paneMenu.x, top: paneMenu.y }} onKeyDown={(event) => {
+          if (event.key === "Escape") setPaneMenu(null);
+        }}>
+          {(["sideBySide", "stacked"] as const).map((direction) => <button
+            key={direction}
+            autoFocus={direction === "sideBySide"}
+            disabled={tabs.length < 2}
+            onClick={() => {
+              const other = paneMenu.id !== activeId ? paneMenu.id : tabs.find((t) => t.id !== activeId)?.id;
+              if (other) a.splitWith(other, direction);
+              setPaneMenu(null);
+            }}
+          >{direction === "sideBySide" ? "Split side by side" : "Split top and bottom"}</button>)}
+          {split && <button onClick={() => { a.closeSplit(); setPaneMenu(null); }}>Close split</button>}
+        </div>
+      </>}
     </div>
   );
 }

@@ -3,6 +3,7 @@
 ## Phase 7 – In progress
 
 - Added an Appearance dialog with system, light, and dark themes, plus terminal color scheme import from iTerm2 and Windows Terminal.
+- Added resizable side-by-side and stacked panes for existing terminal, browser, and editor tabs.
 
 ## Phase 6 – In progress
 

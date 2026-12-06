@@ -336,6 +336,27 @@ try {
     await js(`document.querySelector('[data-testid=conflict-ok]').click()`);
   };
 
+  await test("split panes show a terminal and its linked file browser in both directions", async () => {
+    await openSession("kc-save");
+    await waitConnected();
+    await ctrlAltS();
+    await waitFor("linked file browser", async () => !!(await panePath("remote")));
+    const splitMenu = () => js(`[...document.querySelectorAll('.tab')].find(t => !t.classList.contains('active'))
+      .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 100, clientY: 100 }));`);
+    await splitMenu();
+    await clickText(".tabbar .menu button", "Split side by side");
+    await one(".pane-divider.vertical");
+    await waitFor("two visible panes", async () => (await $(".pane[style*=flex]")).length === 2);
+    await splitMenu();
+    await clickText(".tabbar .menu button", "Split top and bottom");
+    await one(".pane-divider.horizontal");
+    await splitMenu();
+    await clickText(".tabbar .menu button", "Close split");
+    await waitFor("one visible pane", async () => (await $(".pane[style*=flex]")).length === 1);
+    await closeActiveTab();
+    await closeActiveTab();
+  });
+
   await test("SCP fallback shows a banner and uploads and downloads through the queue", async () => {
     await openSession("scp-only");
     await acceptHostKey();
