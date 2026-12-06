@@ -7,6 +7,7 @@
 - Added tear-off windows for live tabs. A detached terminal keeps its existing SSH connection and brings its recent scrollback into the new window.
 - Added CI builds for Windows MSI and portable EXE, macOS DMG, and Linux AppImage and DEB, with package checks and SHA-256 files. Added a README with desktop screenshots.
 - Updated Monaco’s HTML sanitizer dependency to a patched release.
+- Added optional master-password protection for saved sessions using Argon2id and XChaCha20-Poly1305. SSH credentials remain in the OS keychain.
 
 ## Phase 6 – In progress
 

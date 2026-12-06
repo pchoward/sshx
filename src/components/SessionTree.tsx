@@ -5,6 +5,7 @@ import { searchSessions, visibleRows, type DropPosition } from "../lib/tree";
 import { beginPointerDrag, consumeDragClick } from "../lib/drag";
 import { IconChevron, IconFolder, IconFolderPlus, IconPlay, IconPlus, IconServer } from "./Icons";
 import { ImportDialog } from "./ImportDialog";
+import { SessionProtectionDialog } from "./SessionProtection";
 
 interface Menu {
   x: number;
@@ -21,6 +22,7 @@ export function SessionTree() {
   const [drop, setDrop] = useState<{ id: Uuid; pos: DropPosition } | null>(null);
   const [menu, setMenu] = useState<Menu | null>(null);
   const [importOpen, setImportOpen] = useState(false);
+  const [protectionOpen, setProtectionOpen] = useState(false);
 
   const rows = useMemo(() => {
     if (search.trim()) {
@@ -112,8 +114,10 @@ export function SessionTree() {
         <button className="link" disabled={!tree.nodes.length} onClick={() => {
           void a.exportSessions().catch((error) => a.setError(String(error)));
         }}>Export…</button>
+        <button className="link" onClick={() => setProtectionOpen(true)}>Protection…</button>
       </div>
       {importOpen && <ImportDialog onClose={() => setImportOpen(false)} />}
+      {protectionOpen && <SessionProtectionDialog onClose={() => setProtectionOpen(false)} />}
       <div
         className="tree"
         tabIndex={0}

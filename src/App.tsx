@@ -9,6 +9,7 @@ import { ConfirmDialog, PromptDialog, SessionEditor } from "./components/Dialogs
 import { QueuePanel } from "./components/QueuePanel";
 import { ButtonBar } from "./components/ButtonBar";
 import { useDrag } from "./lib/drag";
+import { UnlockSessions } from "./components/SessionProtection";
 
 function useDark() {
   const theme = useApp((s) => s.theme);
@@ -28,6 +29,7 @@ export function App() {
   const split = useApp((s) => s.split);
   const detached = useApp((s) => s.detached);
   const editorReloads = useApp((s) => s.editorReloads);
+  const sessionProtection = useApp((s) => s.sessionProtection);
   const prompts = useApp((s) => s.prompts);
   const collapsed = useApp((s) => s.sidebarCollapsed);
   const buttonBar = useApp((s) => s.buttonBar);
@@ -46,6 +48,7 @@ export function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const s = useApp.getState();
+      if (!s.sessionProtection || s.sessionProtection === "locked") return;
       if (e.ctrlKey && e.shiftKey && e.code === "KeyT") {
         e.preventDefault();
         s.newSessionDialog();
@@ -81,6 +84,8 @@ export function App() {
       ? (event.clientX - rect.left) / rect.width
       : (event.clientY - rect.top) / rect.height);
   };
+  if (!sessionProtection) return <div className="app"><div className="empty" role="status">{error ?? "Loading saved sessions…"}</div></div>;
+  if (sessionProtection === "locked") return <div className="app"><UnlockSessions /></div>;
 
   return (
     <div className="app">

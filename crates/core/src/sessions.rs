@@ -2,12 +2,17 @@
 //! data dir. **Never contains secrets**: passwords and key passphrases live in
 //! the OS keychain (see [`crate::secrets`]) under the session's id.
 
+use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
+use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
 use crate::algorithms::AlgorithmProfile;
+use crate::session_cipher::{SessionCipher, is_encrypted, locked};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 // A config tree: a few hundred nodes at most, boxing buys nothing.
@@ -323,12 +328,22 @@ impl SessionTree {
 
 pub struct SessionStore {
     path: PathBuf,
+    cipher: Mutex<Option<SessionCipher>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SessionProtection {
+    Off,
+    Locked,
+    Unlocked,
 }
 
 impl SessionStore {
     pub fn new(dir: &Path) -> Self {
         Self {
             path: dir.join("sessions.json"),
+            cipher: Mutex::new(None),
         }
     }
 
@@ -336,28 +351,151 @@ impl SessionStore {
         &self.path
     }
 
-    pub fn load(&self) -> std::io::Result<SessionTree> {
+    fn read(&self) -> io::Result<Option<Vec<u8>>> {
         match std::fs::read(&self.path) {
-            Ok(bytes) => serde_json::from_slice(&bytes).map_err(std::io::Error::other),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(SessionTree {
-                version: 1,
-                nodes: Vec::new(),
-                ..Default::default()
-            }),
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(e),
         }
     }
 
+    pub fn protection(&self) -> io::Result<SessionProtection> {
+        let cipher = self.cipher.lock().unwrap();
+        Ok(match self.read()? {
+            Some(bytes) if is_encrypted(&bytes) => {
+                if cipher.as_ref().is_some_and(|key| key.matches(&bytes)) {
+                    SessionProtection::Unlocked
+                } else {
+                    SessionProtection::Locked
+                }
+            }
+            _ => SessionProtection::Off,
+        })
+    }
+
+    pub fn load(&self) -> io::Result<SessionTree> {
+        let cipher = self.cipher.lock().unwrap();
+        match self.read()? {
+            Some(bytes) if is_encrypted(&bytes) => {
+                let plaintext = cipher.as_ref().ok_or_else(locked)?.decrypt(&bytes)?;
+                parse_tree(&plaintext)
+            }
+            Some(bytes) => parse_tree(&bytes),
+            None => Ok(SessionTree {
+                version: 1,
+                ..SessionTree::default()
+            }),
+        }
+    }
+
+    pub fn unlock(&self, password: &SecretString) -> io::Result<SessionTree> {
+        let bytes = self
+            .read()?
+            .filter(|bytes| is_encrypted(bytes))
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "Saved sessions are not encrypted",
+                )
+            })?;
+        let key = SessionCipher::from_file(password, &bytes)?;
+        let plaintext = key.decrypt(&bytes)?;
+        let tree = parse_tree(&plaintext)?;
+        let mut cipher = self.cipher.lock().unwrap();
+        if self.read()?.as_deref() != Some(&bytes) {
+            return Err(io::Error::other(
+                "The session file changed. Try unlocking again.",
+            ));
+        }
+        *cipher = Some(key);
+        Ok(tree)
+    }
+
+    /// Enable, replace, or remove session encryption. Existing SSH keychain
+    /// entries stay associated with their existing session IDs.
+    pub fn set_protection(
+        &self,
+        current: Option<&SecretString>,
+        new: Option<&SecretString>,
+    ) -> io::Result<()> {
+        let original = self.read()?;
+        let plaintext = match original.as_deref() {
+            Some(bytes) if is_encrypted(bytes) => {
+                let current = current.ok_or_else(locked)?;
+                SessionCipher::from_file(current, bytes)?.decrypt(bytes)?
+            }
+            Some(bytes) => Zeroizing::new(bytes.to_vec()),
+            None => Zeroizing::new(
+                serde_json::to_vec(&SessionTree {
+                    version: 1,
+                    ..SessionTree::default()
+                })
+                .map_err(io::Error::other)?,
+            ),
+        };
+        parse_tree(&plaintext)?;
+        let next = match new {
+            Some(password) if password.expose_secret().is_empty() => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "Enter a master password",
+                ));
+            }
+            Some(password) => Some(SessionCipher::random(password)?),
+            None => None,
+        };
+        let mut cipher = self.cipher.lock().unwrap();
+        if self.read()? != original {
+            return Err(io::Error::other("The session file changed. Try again."));
+        }
+        self.write(&plaintext, next.as_ref())?;
+        *cipher = next;
+        Ok(())
+    }
+
     /// Atomic save: write a temp file, then rename over the old one.
-    pub fn save(&self, tree: &SessionTree) -> std::io::Result<()> {
+    pub fn save(&self, tree: &SessionTree) -> io::Result<()> {
+        let cipher = self.cipher.lock().unwrap();
+        if self.read()?.is_some_and(|bytes| {
+            is_encrypted(&bytes) && !cipher.as_ref().is_some_and(|key| key.matches(&bytes))
+        }) {
+            return Err(locked());
+        }
+        let json = Zeroizing::new(serde_json::to_vec_pretty(tree).map_err(io::Error::other)?);
+        self.write(&json, cipher.as_ref())
+    }
+
+    fn write(&self, plaintext: &[u8], cipher: Option<&SessionCipher>) -> io::Result<()> {
+        use std::io::Write;
+
         if let Some(dir) = self.path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        let tmp = self.path.with_extension("json.tmp");
-        let json = serde_json::to_vec_pretty(tree).map_err(std::io::Error::other)?;
-        std::fs::write(&tmp, json)?;
-        std::fs::rename(&tmp, &self.path)
+        let sealed = cipher.map(|cipher| cipher.encrypt(plaintext)).transpose()?;
+        let tmp = self
+            .path
+            .with_extension(format!("json.{}.tmp", Uuid::new_v4()));
+        let mut options = std::fs::OpenOptions::new();
+        options.create_new(true).write(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let result = (|| {
+            let mut file = options.open(&tmp)?;
+            file.write_all(sealed.as_deref().unwrap_or(plaintext))?;
+            file.sync_all()?;
+            drop(file);
+            std::fs::rename(&tmp, &self.path)
+        })();
+        if result.is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+        result
     }
+}
+
+fn parse_tree(bytes: &[u8]) -> io::Result<SessionTree> {
+    serde_json::from_slice(bytes)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "Invalid saved session data"))
 }
 
 #[cfg(test)]
@@ -394,6 +532,37 @@ mod tests {
         assert_eq!(back, tree);
         let id = back.session_ids()[0];
         assert_eq!(back.find_session(id).unwrap().host, "10.0.0.5");
+    }
+
+    #[test]
+    fn protected_sessions_require_the_password_and_use_fresh_nonces() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SessionStore::new(dir.path());
+        let tree = sample();
+        let password = SecretString::from("test-only master password");
+        store.save(&tree).unwrap();
+        store.set_protection(None, Some(&password)).unwrap();
+        let before = std::fs::read(store.path()).unwrap();
+        assert!(is_encrypted(&before));
+        assert!(!String::from_utf8_lossy(&before).contains("web01"));
+        assert!(!String::from_utf8_lossy(&before).contains(password.expose_secret()));
+        store.save(&tree).unwrap();
+        assert_ne!(std::fs::read(store.path()).unwrap(), before);
+
+        let reopened = SessionStore::new(dir.path());
+        assert_eq!(reopened.protection().unwrap(), SessionProtection::Locked);
+        assert!(reopened.load().is_err());
+        assert!(reopened.save(&tree).is_err());
+        assert!(
+            reopened
+                .unlock(&SecretString::from("wrong password"))
+                .is_err()
+        );
+        assert_eq!(reopened.unlock(&password).unwrap(), tree);
+        assert_eq!(reopened.load().unwrap(), tree);
+        reopened.set_protection(Some(&password), None).unwrap();
+        assert_eq!(reopened.protection().unwrap(), SessionProtection::Off);
+        assert_eq!(reopened.load().unwrap(), tree);
     }
 
     #[test]
