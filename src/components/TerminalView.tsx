@@ -38,10 +38,11 @@ export function terminalTheme(dark: boolean): ITheme {
 interface Props {
   tab: Tab;
   active: boolean;
+  visible?: boolean;
   dark: boolean;
 }
 
-export function TerminalView({ tab, active, dark }: Props) {
+export function TerminalView({ tab, active, visible = active, dark }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const term = useRef<Terminal | null>(null);
   const fit = useRef<FitAddon | null>(null);
@@ -212,13 +213,13 @@ export function TerminalView({ tab, active, dark }: Props) {
   }, []);
 
   useEffect(() => {
-    if (active) {
+    if (visible) {
       requestAnimationFrame(() => {
         fit.current?.fit();
-        if (!useApp.getState().prompts.length) term.current?.focus();
+        if (active && !useApp.getState().prompts.length) term.current?.focus();
       });
     }
-  }, [active]);
+  }, [active, visible]);
 
   useEffect(() => {
     if (term.current) term.current.options.theme = { ...terminalTheme(dark), ...scheme?.theme };
@@ -229,7 +230,7 @@ export function TerminalView({ tab, active, dark }: Props) {
   }, [highlights]);
 
   return (
-    <div className={`terminal-wrap${bellFlash ? " bell" : ""}`} style={{ display: active ? "flex" : "none" }}>
+    <div className={`terminal-wrap${bellFlash ? " bell" : ""}`} style={{ display: visible ? "flex" : "none" }}>
       {broadcast && (
         <div className="broadcast-banner" data-testid="broadcast-banner">
           Typing goes to all connected terminals.{" "}

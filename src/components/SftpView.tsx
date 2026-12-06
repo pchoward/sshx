@@ -200,7 +200,7 @@ export function SftpView({ tab, active }: { tab: Tab; active: boolean }) {
           return;
         }
         const t = document.elementFromPoint(ev.x, ev.y)?.closest<HTMLElement>("[data-drop-dir]");
-        const onRemote = t?.dataset.dropSide === "remote";
+        const onRemote = t?.dataset.dropPane === `${tab.id}:remote`;
         if (ev.type === "over") {
           setOsOver(true);
           useDrag.setState({ over: onRemote ? `${t!.dataset.dropPane}|${t!.dataset.dropDir}` : null });
@@ -209,7 +209,9 @@ export function SftpView({ tab, active }: { tab: Tab; active: boolean }) {
         setOsOver(false);
         useDrag.setState({ over: null });
         if (onRemote) upload(ev.paths, t!.dataset.dropDir!);
-        else if (ev.paths.length) a.setError("Drop files on the server side to upload them.");
+        else if (t?.dataset.dropSide !== "remote" && ev.paths.length && useApp.getState().activeTabId === tab.id) {
+          a.setError("Drop files on the server side to upload them.");
+        }
       });
     });
     return () => {
