@@ -1,7 +1,8 @@
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { useApp } from "../store/app";
 import type { TreeNode, Uuid } from "../api/types";
 import { searchSessions, visibleRows, type DropPosition } from "../lib/tree";
+import { beginPointerDrag, consumeDragClick } from "../lib/drag";
 import { IconChevron, IconFolder, IconFolderPlus, IconPlay, IconPlus, IconServer } from "./Icons";
 
 interface Menu {
@@ -18,7 +19,6 @@ export function SessionTree() {
   const a = useApp.getState();
   const [drop, setDrop] = useState<{ id: Uuid; pos: DropPosition } | null>(null);
   const [menu, setMenu] = useState<Menu | null>(null);
-  const dragId = useRef<Uuid | null>(null);
 
   const rows = useMemo(() => {
     if (search.trim()) {
@@ -29,6 +29,7 @@ export function SessionTree() {
   const ids = rows.map((r) => r.node.id);
 
   const onClick = (e: React.MouseEvent, n: TreeNode) => {
+    if (consumeDragClick()) return;
     if (e.shiftKey) a.select(n.id, "range", ids);
     else if (e.ctrlKey || e.metaKey) a.select(n.id, "toggle");
     else a.select(n.id, "single");
@@ -56,11 +57,35 @@ export function SessionTree() {
     }
   };
 
-  const dropPos = (e: React.DragEvent, n: TreeNode): DropPosition => {
-    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    const y = (e.clientY - r.top) / r.height;
-    if (n.type === "folder") return y < 0.25 ? "before" : y > 0.75 ? "after" : "inside";
-    return y < 0.5 ? "before" : "after";
+  // Pointer-based drag (HTML5 drag is off in the webview, see lib/drag.ts).
+  const dropAt = (el: Element | null, clientY: number): { id: Uuid; pos: DropPosition } | null => {
+    const row = el?.closest<HTMLElement>(".tree [data-node-id]");
+    if (!row) return null;
+    const n = rows.find((r) => r.node.id === row.dataset.nodeId)?.node;
+    if (!n) return null;
+    const r = row.getBoundingClientRect();
+    const y = (clientY - r.top) / r.height;
+    const pos: DropPosition =
+      n.type === "folder" ? (y < 0.25 ? "before" : y > 0.75 ? "after" : "inside") : y < 0.5 ? "before" : "after";
+    return { id: n.id, pos };
+  };
+  const startDrag = (e: React.PointerEvent, n: TreeNode) => {
+    if (search || renaming === n.id) return;
+    beginPointerDrag(e, {
+      onStart: () => {
+        const count = selected.has(n.id) ? selected.size : 1;
+        return { kind: "session", label: count > 1 ? `${count} items` : n.name || "(unnamed)", data: n.id };
+      },
+      onMove: (_x, y, el) => {
+        const d = dropAt(el, y);
+        setDrop((cur) => (cur?.id === d?.id && cur?.pos === d?.pos ? cur : d));
+      },
+      onDrop: (_x, y, el) => {
+        const d = dropAt(el, y);
+        if (d && d.id !== n.id) a.move(n.id, d.id, d.pos);
+      },
+      onEnd: () => setDrop(null),
+    });
   };
 
   return (
@@ -88,7 +113,6 @@ export function SessionTree() {
           e.preventDefault();
           setMenu({ x: e.clientX, y: e.clientY, node: null });
         }}
-        onDragOver={(e) => e.preventDefault()}
       >
         {rows.length === 0 && (
           <div className="tree-empty">
@@ -103,7 +127,8 @@ export function SessionTree() {
               key={n.id}
               className={`row${isSel ? " selected" : ""}${d ? " drop-" + d : ""}`}
               style={{ paddingLeft: 6 + depth * 14 }}
-              draggable={!search && renaming !== n.id}
+              data-node-id={n.id}
+              onPointerDown={(e) => startDrag(e, n)}
               onClick={(e) => onClick(e, n)}
               onDoubleClick={() => activate(n)}
               onContextMenu={(e) => {
@@ -111,30 +136,6 @@ export function SessionTree() {
                 e.stopPropagation();
                 if (!isSel) a.select(n.id, "single");
                 setMenu({ x: e.clientX, y: e.clientY, node: n });
-              }}
-              onDragStart={(e) => {
-                dragId.current = n.id;
-                e.dataTransfer.effectAllowed = "move";
-                e.dataTransfer.setData("text/plain", n.name);
-              }}
-              onDragOver={(e) => {
-                if (!dragId.current) return;
-                e.preventDefault();
-                e.stopPropagation();
-                const pos = dropPos(e, n);
-                if (drop?.id !== n.id || drop.pos !== pos) setDrop({ id: n.id, pos });
-              }}
-              onDragLeave={() => setDrop((cur) => (cur?.id === n.id ? null : cur))}
-              onDrop={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                if (dragId.current) a.move(dragId.current, n.id, dropPos(e, n));
-                dragId.current = null;
-                setDrop(null);
-              }}
-              onDragEnd={() => {
-                dragId.current = null;
-                setDrop(null);
               }}
               title={n.type === "session" ? `${n.username ? n.username + "@" : ""}${n.host}:${n.port}` : undefined}
             >
@@ -188,6 +189,7 @@ function ContextMenu({ menu, close }: { menu: Menu; close: () => void }) {
       <div className="menu-backdrop" onClick={close} onContextMenu={(e) => { e.preventDefault(); close(); }} />
       <div className="menu" style={{ left: menu.x, top: menu.y }}>
         {n && item(n.type === "folder" ? "Connect all in folder" : "Connect", () => a.connectSelected())}
+        {n?.type === "session" && item("Open file browser", () => a.openSession(n.id, "sftp"))}
         {n?.type === "session" && item("Edit…", () => a.editSession(n.id))}
         {n && item("Rename (F2)", () => a.setRenaming(n.id))}
         {n && item("Duplicate", () => a.duplicate(n.id))}

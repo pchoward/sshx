@@ -201,11 +201,20 @@ try {
   await test("changed host key: red blocking dialog, connection refused", async () => {
     const path = join(dataDir, "known_hosts");
     const fake = readFileSync(new URL("../docker/keys/id_ed25519.pub", import.meta.url), "utf8").trim().split(/\s+/).slice(0, 2).join(" ");
-    const kh = readFileSync(path, "utf8")
+    const original = readFileSync(path, "utf8");
+    const kh = original
       .split("\n")
       .map((l) => (l.startsWith(`[${HOST}]:2221 `) ? `[${HOST}]:2221 ${fake}` : l))
       .join("\n");
     writeFileSync(path, kh);
+    try {
+      await changedKeyChecks(path, kh);
+    } finally {
+      writeFileSync(path, original); // later tests use this server again
+    }
+  });
+
+  async function changedKeyChecks(path, kh) {
     await openSession("changed");
     await one(".modal.danger");
     await shot("3-changed-key");
@@ -215,6 +224,149 @@ try {
     await waitFor("failed state", async () => /Failed/.test(await statusText()));
     if (readFileSync(path, "utf8") !== kh) throw new Error("known_hosts was modified");
     await closeActiveTab();
+  }
+
+  // ---- Phase 3: file browser (session kc-save has its password in the keychain by now)
+
+  const pane = (side) => `[data-testid=pane-${side}]`;
+  const panePath = (side) => js(`const e=document.querySelector(arguments[0]);return e?e.dataset.dropDir:null`, pane(side));
+  const rowNames = (side) => js(`return [...document.querySelectorAll(arguments[0]+' .file-row')].map(r=>r.dataset.name)`, pane(side));
+  const waitRows = (side, what, pred) => waitFor(what, async () => pred(await rowNames(side)));
+  async function goPath(side, path) {
+    await js(`document.querySelector(arguments[0]+' .crumbs').click()`, pane(side));
+    await type(await one(`${pane(side)} .path-input`), path + "\uE007");
+    await waitFor(`${side} pane at ${path}`, async () => (await panePath(side)) === path);
+  }
+  const selectRow = (side, name, ctrl = false) =>
+    js(
+      `const r=[...document.querySelectorAll(arguments[0]+' .file-row')].find(r=>r.dataset.name===arguments[1]);
+       if(!r) throw new Error('no row '+arguments[1]);
+       r.dispatchEvent(new MouseEvent('click',{bubbles:true,ctrlKey:arguments[2]}))`,
+      pane(side), name, ctrl,
+    );
+  const key = (side, k) =>
+    js(`document.querySelector(arguments[0]+' .filelist').dispatchEvent(new KeyboardEvent('keydown',{key:arguments[1],bubbles:true}))`, pane(side), k);
+  const ctrlAltS = () =>
+    js(`window.dispatchEvent(new KeyboardEvent('keydown',{key:'s',code:'KeyS',ctrlKey:true,altKey:true,bubbles:true}))`);
+  const activeKind = () => js(`return document.querySelector('[data-testid=sftp-view][style*=flex]') ? 'sftp' : 'terminal'`);
+  // Inline name editors are uncontrolled inputs that commit on Enter (and on blur,
+  // so WebDriver's clear, which blurs, can't be used): set the value and press Enter.
+  const commitInline = (css, value) =>
+    js(
+      `const i=document.querySelector(arguments[0]); i.value=arguments[1];
+       i.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}))`,
+      css, value,
+    );
+  async function ensureSftp() {
+    if (await js(`return !!document.querySelector('.sftp-view[style*=flex] [data-testid=pane-remote]')`)) return;
+    await openSession("kc-save");
+    await waitConnected();
+    await sleep(300);
+    await ctrlAltS();
+    await waitFor("file browser", async () => !!(await panePath("remote")));
+  }
+  const waitTransfersDone = (n) =>
+    waitFor(`${n} finished transfer(s)`, async () => {
+      const states = await js(`return [...document.querySelectorAll('.sftp-view[style*=flex] .transfer')].map(t=>t.dataset.state)`);
+      if (states.includes("failed")) throw new Error("transfer failed: " + (await textOf(".transfer.failed")));
+      return states.filter((x) => x === "done").length >= n;
+    }, 30000);
+
+  await test("Ctrl+Alt+S opens the file browser in the shell's folder; follow terminal", async () => {
+    await openSession("kc-save");
+    await waitConnected();
+    await typeInTerminal("cd /srv/fixtures\n");
+    await sleep(500);
+    await ctrlAltS();
+    await waitFor("remote pane in /srv/fixtures", async () => (await panePath("remote")) === "/srv/fixtures");
+    const names = await waitRows("remote", "fixture rows", (n) => n.includes("hello.txt") && n);
+    for (const want of ["sub", "with space.txt", "link-to-hello", "link-to-sub", "owned.txt"]) {
+      if (!names.includes(want)) throw new Error(`missing ${want} in ${names}`);
+    }
+    if (names.includes(".hidden")) throw new Error("hidden file shown by default");
+    const owned = await js(`return [...document.querySelectorAll('.file-row')].find(r=>r.dataset.name==='owned.txt').innerText`);
+    if (!/rw-r-----/.test(owned) || !/tester/.test(owned)) throw new Error("owned.txt row lacks mode/owner: " + owned);
+    const link = await js(`return [...document.querySelectorAll('.file-row')].find(r=>r.dataset.name==='link-to-hello').innerText`);
+    if (!/→ hello\.txt/.test(link)) throw new Error("symlink target not shown: " + link);
+    await shot("5-sftp-commander");
+
+    // Follow: cd in the terminal moves the file browser.
+    await js(`[...document.querySelectorAll('.sftp-view[style*=flex] label.check')].find(l=>/Follow/.test(l.innerText)).querySelector('input').click()`);
+    await ctrlAltS(); // from the file browser: back to its terminal
+    await waitFor("terminal active", async () => (await activeKind()) === "terminal");
+    await typeInTerminal("cd sub\n");
+    await sleep(800);
+    await ctrlAltS();
+    await waitFor("remote pane follows to /srv/fixtures/sub", async () => (await panePath("remote")) === "/srv/fixtures/sub", 8000);
+  });
+
+  await test("file operations: new folder, rename, upload, download, overwrite, delete", async () => {
+    const up = mkdtempSync(join(tmpdir(), "sshx-up-"));
+    const down = mkdtempSync(join(tmpdir(), "sshx-down-"));
+    const payload = "sshx e2e " + "x".repeat(300000) + "\n";
+    writeFileSync(join(up, "e2e-upload.txt"), payload);
+    await ensureSftp();
+    await js(`document.querySelector(arguments[0]+' button[title="Home folder"]').click()`, pane("remote"));
+    await waitFor("remote home", async () => (await panePath("remote")) === "/home/tester");
+    // leftovers from an earlier run
+    for (const n of ["e2e-dir", "e2e-renamed", "e2e-upload.txt"]) {
+      if ((await rowNames("remote")).includes(n)) throw new Error(`leftover ${n} in /home/tester`);
+    }
+
+    await key("remote", "F7");
+    await one(`${pane("remote")} .file-row.creating input`);
+    await commitInline(`${pane("remote")} .file-row.creating input`, "e2e-dir");
+    await waitRows("remote", "new folder", (n) => n.includes("e2e-dir"));
+
+    await selectRow("remote", "e2e-dir");
+    await key("remote", "F2");
+    await one(`${pane("remote")} .file-row input.rename`);
+    await commitInline(`${pane("remote")} .file-row input.rename`, "e2e-renamed");
+    await waitRows("remote", "renamed folder", (n) => n.includes("e2e-renamed") && !n.includes("e2e-dir"));
+
+    await goPath("local", up);
+    await waitRows("local", "local file", (n) => n.includes("e2e-upload.txt"));
+    await selectRow("local", "e2e-upload.txt");
+    await key("local", "F5");
+    await waitTransfersDone(1);
+    await waitRows("remote", "uploaded file", (n) => n.includes("e2e-upload.txt"));
+
+    await goPath("local", down);
+    await selectRow("remote", "e2e-upload.txt");
+    await key("remote", "F5");
+    await waitTransfersDone(2);
+    if (readFileSync(join(down, "e2e-upload.txt"), "utf8") !== payload) throw new Error("downloaded content differs");
+
+    // Same download again: the file exists, so ask; overwrite.
+    writeFileSync(join(down, "e2e-upload.txt"), "old");
+    await key("remote", "F5");
+    await waitFor("conflict dialog", async () => /already exist/.test((await modalTitle()) ?? ""));
+    await shot("6-conflict");
+    await clickText(".modal button", "Overwrite");
+    await waitTransfersDone(3);
+    if (readFileSync(join(down, "e2e-upload.txt"), "utf8") !== payload) throw new Error("overwrite did not replace the file");
+    await shot("7-transfers");
+
+    await selectRow("remote", "e2e-renamed");
+    await selectRow("remote", "e2e-upload.txt", true);
+    await key("remote", "Delete");
+    await waitFor("delete confirmation", async () => /Delete/.test((await modalTitle()) ?? ""));
+    await clickText(".modal button", "Delete");
+    await waitRows("remote", "deleted rows gone", (n) => !n.includes("e2e-renamed") && !n.includes("e2e-upload.txt"));
+  });
+
+  await test("Terminal here opens a shell in the browsed folder", async () => {
+    await ensureSftp();
+    await goPath("remote", "/srv/fixtures/sub");
+    await js(`[...document.querySelectorAll('.sftp-view[style*=flex] .sftp-bar button')].find(b=>/Terminal here/.test(b.innerText)).click()`);
+    await waitFor("new terminal tab", async () => (await activeKind()) === "terminal");
+    await waitConnected();
+    await sleep(800);
+    // Its own file browser (via the cwd probe) must open in the same folder.
+    await ctrlAltS();
+    await waitFor("browser of the new terminal", async () => (await panePath("remote")) === "/srv/fixtures/sub", 8000);
+    await js(`document.querySelectorAll('.tab-close').forEach(b=>b.click())`);
+    await sleep(500);
   });
 } finally {
   await wd("DELETE", "", undefined).catch(() => {});

@@ -2,13 +2,19 @@ import { create } from "zustand";
 import { backend } from "../api/backend";
 import type {
   AppInfo,
+  CmdError,
+  ConnInfo,
+  Direction,
+  PlanSummary,
   Prompt,
   PromptAnswer,
   SessionConfig,
   SessionTree,
   TabEvent,
+  TabKind,
   TabState,
   TerminalSettings,
+  TransferProgress,
   TreeNode,
   Uuid,
 } from "../api/types";
@@ -27,32 +33,51 @@ import {
   type DropPosition,
 } from "../lib/tree";
 
-export interface ConnectedInfo {
-  host: string;
-  port: number;
-  username: string;
-  hostKeyAlgorithm: string;
-  hostKeyFingerprint: string;
-  legacyAlgorithms: boolean;
-  kex: string | null;
-  cipher: string | null;
-  /** null for AEAD ciphers */
-  mac: string | null;
-  keepaliveSecs: number;
-}
-
 export interface Tab {
   id: string;
+  kind: TabKind;
   title: string;
   sessionId?: Uuid;
   quick?: { host: string; port: number; username: string };
+  /** Open on this live connection (first attempt only; Reconnect logs in again). */
+  reuseConnId?: string;
+  /** Terminal: cd here at start. File browser: first remote folder. */
+  startDir?: string;
   terminal: TerminalSettings;
   state: TabState;
-  info?: ConnectedInfo;
+  info?: ConnInfo;
   error?: { message: string; detail: string };
   logPath: string | null;
-  /** Bumped to make the terminal view (re)connect. */
+  /** Bumped to make the view (re)connect. */
   connectSeq: number;
+  /** Terminal: last working directory the shell reported. */
+  cwd?: string;
+  /** File browser: the terminal tab it was opened from. */
+  linkedTo?: string;
+  /** File browser: follow the linked terminal's folder. */
+  follow?: boolean;
+}
+
+export type TransferState = "planning" | "running" | "done" | "failed" | "stopped";
+
+export interface Transfer {
+  id: string;
+  tabId: string;
+  connId: string;
+  direction: Direction;
+  label: string;
+  destDir: string;
+  state: TransferState;
+  summary?: PlanSummary;
+  progress?: TransferProgress;
+  startedAt?: number;
+  error?: { message: string; detail: string };
+}
+
+/** A plan with existing files at the destination waits for the user. */
+export interface ConflictAsk {
+  transferId: string;
+  summary: PlanSummary;
 }
 
 export interface ConfirmRequest {
@@ -82,6 +107,10 @@ interface AppStore {
   sidebarCollapsed: boolean;
   findOpen: boolean;
   error: string | null;
+  transfers: Transfer[];
+  conflict: ConflictAsk | null;
+  /** Bumped after changes to files, so the panes list again. */
+  fsSeq: number;
 
   init(): Promise<void>;
   setTree(nodes: TreeNode[]): void;
@@ -99,7 +128,12 @@ interface AppStore {
   saveEditing(session: SessionConfig): void;
   closeEditor(): void;
 
-  openSession(id: Uuid): void;
+  openSession(id: Uuid, kind?: TabKind): void;
+  /** Ctrl+Alt+S: a file browser on the terminal's connection, in its folder. */
+  openLinkedSftp(termTabId: string): Promise<void>;
+  /** A terminal on a file browser's connection, in `dir`. */
+  openTerminalHere(tabId: string, dir: string): void;
+  setFollow(tabId: string, on: boolean): void;
   connectSelected(): void;
   quickConnect(host: string, port: number, username: string): void;
   closeTab(id: string): void;
@@ -119,7 +153,19 @@ interface AppStore {
   toggleSidebar(): void;
   setFindOpen(open: boolean): void;
   setError(e: string | null): void;
+
+  /** Plan, ask about existing files if any, then run. */
+  transfer(tabId: string, direction: Direction, sources: string[], destDir: string): Promise<void>;
+  resolveConflict(choice: "overwrite" | "skip" | "cancel"): void;
+  stopTransfer(id: string): void;
+  clearTransfers(tabId: string): void;
+  bumpFs(): void;
 }
+
+export const errInfo = (e: unknown): { message: string; detail: string } =>
+  typeof e === "object" && e && "message" in e
+    ? { message: String((e as CmdError).message), detail: String((e as CmdError).detail ?? "") }
+    : { message: String(e), detail: "" };
 
 const defaultTerminal = newSession().terminal;
 
@@ -135,10 +181,38 @@ export const useApp = create<AppStore>((set, get) => {
   const openTab = (tab: Omit<Tab, "id" | "state" | "logPath" | "connectSeq">) => {
     const t: Tab = { ...tab, id: uuid(), state: "connecting", logPath: null, connectSeq: 1 };
     set((s) => ({ tabs: [...s.tabs, t], activeTabId: t.id }));
+    return t.id;
   };
 
   const patchTab = (id: string, patch: Partial<Tab>) =>
     set((s) => ({ tabs: s.tabs.map((t) => (t.id === id ? { ...t, ...patch } : t)) }));
+
+  const patchTransfer = (id: string, patch: Partial<Transfer>) =>
+    set((s) => ({ transfers: s.transfers.map((t) => (t.id === id ? { ...t, ...patch } : t)) }));
+
+  const runTransfer = async (id: string, overwrite: boolean) => {
+    patchTransfer(id, { state: "running", startedAt: Date.now() });
+    try {
+      await (await backend()).transferStart(id, overwrite, (ev) => {
+        if (ev.type === "progress") {
+          const { type: _t, ...progress } = ev;
+          patchTransfer(id, { progress });
+        } else {
+          patchTransfer(id, {
+            state: ev.stopped ? "stopped" : ev.error ? "failed" : "done",
+            error: ev.error ? { message: ev.error, detail: ev.detail ?? "" } : undefined,
+          });
+          get().bumpFs();
+        }
+      });
+    } catch (e) {
+      patchTransfer(id, { state: "failed", error: errInfo(e) });
+    }
+  };
+
+  /** A live tab on the same connection target, to share its connection. */
+  const liveConn = (sessionId?: Uuid) =>
+    sessionId ? get().tabs.find((t) => t.sessionId === sessionId && t.state === "connected" && t.info)?.info?.connId : undefined;
 
   return {
     info: null,
@@ -156,6 +230,9 @@ export const useApp = create<AppStore>((set, get) => {
     sidebarCollapsed: false,
     findOpen: false,
     error: null,
+    transfers: [],
+    conflict: null,
+    fsSeq: 0,
 
     async init() {
       const b = await backend();
@@ -278,10 +355,68 @@ export const useApp = create<AppStore>((set, get) => {
 
     closeEditor: () => set({ editing: null }),
 
-    openSession(id) {
+    openSession(id, kind = "terminal") {
       const n = findNode(get().tree.nodes, id);
       if (n?.type !== "session") return;
-      openTab({ title: n.name || n.host, sessionId: n.id, terminal: n.terminal });
+      // A second tab for a session that is already open shares its connection.
+      openTab({
+        kind,
+        title: n.name || n.host,
+        sessionId: n.id,
+        terminal: n.terminal,
+        reuseConnId: kind === "sftp" ? liveConn(n.id) : undefined,
+      });
+    },
+
+    async openLinkedSftp(termTabId) {
+      const term = get().tabs.find((t) => t.id === termTabId);
+      if (!term || term.kind !== "terminal") return;
+      if (term.state !== "connected" || !term.info) {
+        set({ error: "Connect the terminal first, then open its file browser." });
+        return;
+      }
+      const b = await backend();
+      const cwd = (await b.termCwd(termTabId).catch(() => null)) ?? term.cwd;
+      const existing = get().tabs.find((t) => t.kind === "sftp" && t.linkedTo === termTabId && t.state === "connected");
+      if (existing) {
+        // Reuse the linked browser: show it in the terminal's folder.
+        patchTab(existing.id, { startDir: cwd ?? existing.startDir, connectSeq: existing.connectSeq });
+        set({ activeTabId: existing.id });
+        if (cwd) window.dispatchEvent(new CustomEvent("sshx:navigate", { detail: { tabId: existing.id, path: cwd } }));
+        return;
+      }
+      openTab({
+        kind: "sftp",
+        title: term.title,
+        sessionId: term.sessionId,
+        quick: term.quick,
+        terminal: term.terminal,
+        reuseConnId: term.info.connId,
+        startDir: cwd ?? undefined,
+        linkedTo: termTabId,
+        follow: false,
+      });
+    },
+
+    openTerminalHere(tabId, dir) {
+      const t = get().tabs.find((x) => x.id === tabId);
+      if (!t?.info) return;
+      openTab({
+        kind: "terminal",
+        title: t.title,
+        sessionId: t.sessionId,
+        quick: t.quick ?? (t.sessionId ? undefined : { host: t.info.host, port: t.info.port, username: t.info.username }),
+        terminal: t.terminal,
+        reuseConnId: t.info.connId,
+        startDir: dir,
+      });
+    },
+
+    setFollow(tabId, on) {
+      const t = get().tabs.find((x) => x.id === tabId);
+      if (!t?.linkedTo) return;
+      patchTab(tabId, { follow: on });
+      backend().then((b) => b.termFollow(t.linkedTo!, on));
     },
 
     connectSelected() {
@@ -292,6 +427,7 @@ export const useApp = create<AppStore>((set, get) => {
     quickConnect(host, port, username) {
       if (!host) return;
       openTab({
+        kind: "terminal",
         title: username ? `${username}@${host}` : host,
         quick: { host, port, username },
         terminal: defaultTerminal,
@@ -305,8 +441,13 @@ export const useApp = create<AppStore>((set, get) => {
         const tabs = s.tabs.filter((t) => t.id !== id);
         const activeTabId =
           s.activeTabId === id ? (tabs[Math.min(idx, tabs.length - 1)]?.id ?? null) : s.activeTabId;
-        return { tabs, activeTabId, prompts: s.prompts.filter((p) => p.tabId !== id) };
+        // A browser that followed this terminal can't any more.
+        const unlinked = tabs.map((t) => (t.linkedTo === id ? { ...t, linkedTo: undefined, follow: false } : t));
+        return { tabs: unlinked, activeTabId, prompts: s.prompts.filter((p) => p.tabId !== id) };
       });
+      // Stop this tab's transfers.
+      for (const tr of get().transfers) if (tr.tabId === id && (tr.state === "running" || tr.state === "planning")) get().stopTransfer(tr.id);
+      set((s) => ({ transfers: s.transfers.filter((tr) => tr.tabId !== id) }));
     },
 
     disconnect(id) {
@@ -317,7 +458,8 @@ export const useApp = create<AppStore>((set, get) => {
 
     reconnect(id) {
       const t = get().tabs.find((x) => x.id === id);
-      if (t) patchTab(id, { connectSeq: t.connectSeq + 1, state: "connecting", error: undefined, info: undefined });
+      // A reconnect logs in again rather than reusing a connection that may be gone.
+      if (t) patchTab(id, { connectSeq: t.connectSeq + 1, state: "connecting", error: undefined, info: undefined, reuseConnId: undefined });
     },
 
     onTabEvent(id, ev) {
@@ -332,6 +474,8 @@ export const useApp = create<AppStore>((set, get) => {
           return patchTab(id, { error: { message: ev.message, detail: ev.detail } });
         case "log":
           return patchTab(id, { logPath: ev.path });
+        case "cwd":
+          return patchTab(id, { cwd: ev.path });
         case "exit":
           return;
       }
@@ -371,5 +515,54 @@ export const useApp = create<AppStore>((set, get) => {
     toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
     setFindOpen: (findOpen) => set({ findOpen }),
     setError: (error) => set({ error }),
+
+    async transfer(tabId, direction, sources, destDir) {
+      const tab = get().tabs.find((t) => t.id === tabId);
+      const connId = tab?.info?.connId;
+      if (!connId || !sources.length) return;
+      const id = uuid();
+      const name = sources.length === 1 ? `"${sources[0].split(/[\\/]/).filter(Boolean).pop()}"` : `${sources.length} items`;
+      const label = `${direction === "upload" ? "Upload" : "Download"} ${name} to ${destDir}`;
+      set((s) => ({ transfers: [...s.transfers, { id, tabId, connId, direction, label, destDir, state: "planning" }] }));
+      let summary: PlanSummary;
+      try {
+        summary = await (await backend()).transferPlan(connId, direction, sources, destDir, id);
+      } catch (e) {
+        const err = errInfo(e);
+        patchTransfer(id, err.message === "Stopped" ? { state: "stopped" } : { state: "failed", error: err });
+        return;
+      }
+      patchTransfer(id, { summary });
+      if (summary.conflicts > 0) set({ conflict: { transferId: id, summary } });
+      else runTransfer(id, false);
+    },
+
+    resolveConflict(choice) {
+      const c = get().conflict;
+      if (!c) return;
+      set({ conflict: null });
+      if (choice === "cancel") {
+        backend().then((b) => b.transferDiscard(c.transferId));
+        set((s) => ({ transfers: s.transfers.filter((t) => t.id !== c.transferId) }));
+      } else runTransfer(c.transferId, choice === "overwrite");
+    },
+
+    stopTransfer(id) {
+      const tr = get().transfers.find((t) => t.id === id);
+      if (!tr) return;
+      backend().then((b) => b.opCancel(id));
+      if (get().conflict?.transferId === id) get().resolveConflict("cancel");
+    },
+
+    clearTransfers(tabId) {
+      set((s) => ({
+        transfers: s.transfers.filter((t) => t.tabId !== tabId || t.state === "running" || t.state === "planning"),
+      }));
+    },
+
+    bumpFs: () => set((s) => ({ fsSeq: s.fsSeq + 1 })),
   };
 });
+
+// Dev builds: inspect the store from the console / test scripts.
+if (import.meta.env.DEV) (window as unknown as { __sshx: typeof useApp }).__sshx = useApp;

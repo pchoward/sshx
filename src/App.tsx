@@ -3,7 +3,9 @@ import { useApp } from "./store/app";
 import { SessionTree } from "./components/SessionTree";
 import { StatusBar, TabBar, TabOverlay, Toolbar } from "./components/Chrome";
 import { TerminalView } from "./components/TerminalView";
-import { ConfirmDialog, PromptDialog, SessionEditor } from "./components/Dialogs";
+import { SftpView } from "./components/SftpView";
+import { ConfirmDialog, ConflictDialog, PromptDialog, SessionEditor } from "./components/Dialogs";
+import { useDrag } from "./lib/drag";
 
 function useDark() {
   const theme = useApp((s) => s.theme);
@@ -43,6 +45,12 @@ export function App() {
       } else if (e.ctrlKey && e.shiftKey && e.code === "KeyW" && s.activeTabId) {
         e.preventDefault();
         s.closeTab(s.activeTabId);
+      } else if (e.ctrlKey && e.altKey && e.code === "KeyS" && !e.getModifierState("AltGraph")) {
+        // AltGr is Ctrl+Alt on Windows; AltGr+S types a letter on some layouts.
+        e.preventDefault();
+        const t = s.tabs.find((x) => x.id === s.activeTabId);
+        if (t?.kind === "terminal") s.openLinkedSftp(t.id);
+        else if (t?.linkedTo) s.activateTab(t.linkedTo);
       } else if (e.ctrlKey && e.code === "Tab" && s.tabs.length > 1) {
         e.preventDefault();
         const i = s.tabs.findIndex((t) => t.id === s.activeTabId);
@@ -68,12 +76,16 @@ export function App() {
               <div className="empty">
                 <h2>sshx</h2>
                 <p>Double-click a saved session, or use Quick connect above.</p>
-                <p className="muted small">Ctrl+Shift+T new session · Ctrl+Tab next tab · Ctrl+Shift+W close tab · Ctrl+Shift+F find</p>
+                <p className="muted small">Ctrl+Shift+T new session · Ctrl+Tab next tab · Ctrl+Shift+W close tab · Ctrl+Shift+F find · Ctrl+Alt+S files</p>
               </div>
             )}
             {tabs.map((t) => (
               <div key={t.id} className="pane" style={{ display: t.id === activeId ? "flex" : "none" }}>
-                <TerminalView tab={t} active={t.id === activeId} dark={dark} />
+                {t.kind === "sftp" ? (
+                  <SftpView tab={t} active={t.id === activeId} />
+                ) : (
+                  <TerminalView tab={t} active={t.id === activeId} dark={dark} />
+                )}
                 {t.id === activeId && <TabOverlay tab={t} />}
               </div>
             ))}
@@ -90,6 +102,18 @@ export function App() {
       {prompt && <PromptDialog key={prompt.id} prompt={prompt} />}
       <SessionEditor />
       <ConfirmDialog />
+      <ConflictDialog />
+      <DragGhost />
+    </div>
+  );
+}
+
+function DragGhost() {
+  const d = useDrag((s) => s.drag);
+  if (!d || !d.label) return null;
+  return (
+    <div className="drag-ghost" style={{ left: d.x + 12, top: d.y + 8 }}>
+      {d.label}
     </div>
   );
 }

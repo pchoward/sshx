@@ -11,8 +11,9 @@ Spec: `SPEC.md`. Plan: `docs/plan.md`. Decisions: `docs/decisions.md`. Research:
   - `algorithms.rs` – `AlgorithmProfile::{Modern, Legacy}` (legacy is opt-in and appended after modern).
   - `negotiated.rs` – reads the server KEXINIT off the socket to report kex/cipher/MAC (russh doesn't expose them).
   - `known_hosts.rs`, `sessions.rs` (sessions.json), `secrets.rs` (keyring only), `logger.rs` (filename tokens).
-- `src-tauri/` – Tauri app: `commands.rs` (narrow command API), `tab.rs` (one task per tab), `prompts.rs` (prompt broker), `events.rs` (IPC types; mirrored in `src/api/types.ts`).
-- `src/` – React + Zustand UI. `api/backend.ts` picks Tauri or `api/mock.ts` (browser mock for `npm run dev`).
+  - `remote_fs.rs` (`RemoteFs` on a raw SFTP channel: list/stat/mkdir/rename/remove/dir_size; `StopToken`), `local_fs.rs`, `fs.rs` (`FileEntry`, POSIX path helpers), `transfer.rs` (plan + run), `cwd.rs` (OSC cwd parser + `/proc` probe via `LC_SSHX_TAB`).
+- `src-tauri/` – Tauri app: `commands.rs` (narrow command API), `files.rs` (file + transfer commands), `tab.rs` (one task per tab: terminal or file browser), `state.rs` (connection leases, ops, plans), `prompts.rs` (prompt broker), `events.rs` (IPC types; mirrored in `src/api/types.ts`).
+- `src/` – React + Zustand UI. `api/backend.ts` picks Tauri or `api/mock.ts` (browser mock for `npm run dev`, incl. an in-memory file system). `components/FilePane.tsx` + `SftpView.tsx` are the file browser; `lib/files.ts` holds its pure logic; `lib/drag.ts` is pointer-based drag (HTML5 drag is off in the webview on Windows).
 - `tests/e2e/` – desktop E2E (Linux): `tests/e2e/run.sh` drives the real app via tauri-driver against the Docker server.
 - `tests/docker/` – integration test server (ports 2221 modern, 2222 legacy-only, 2223 no-SFTP) + TEST-ONLY keys.
 - `research/` – git-ignored clones of reference projects. Netcatty and muon-ssh are GPL: ideas only, never copy code.
@@ -39,3 +40,5 @@ cargo clippy -p sshx-core --tests --target x86_64-pc-windows-gnu -- -D warnings 
 - `Error` `Display` = short plain-language message; detail via `source()`/`Debug`.
 - All network I/O async (tokio) and time-bounded; nothing may block other connections.
 - Each phase: tests green, CHANGELOG entry, report to the owner, commit.
+- In-app drag and drop: use `beginPointerDrag` (lib/drag.ts), never HTML5 `draggable`.
+- E2E: `SSHX_E2E_SHOTS=<dir>` saves screenshots, `SSHX_E2E_LOG=<file>` keeps the driver/app output.

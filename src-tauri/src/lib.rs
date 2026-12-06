@@ -2,6 +2,7 @@
 
 mod commands;
 mod events;
+mod files;
 mod prompts;
 mod state;
 mod tab;
@@ -42,6 +43,23 @@ pub fn run() {
             commands::term_close,
             commands::log_toggle,
             commands::prompt_answer,
+            files::fs_list,
+            files::fs_mkdir,
+            files::fs_rename,
+            files::fs_remove,
+            files::fs_dir_size,
+            files::term_cwd,
+            files::term_follow,
+            files::local_places,
+            files::local_list,
+            files::local_mkdir,
+            files::local_rename,
+            files::local_remove,
+            files::local_dir_size,
+            files::transfer_plan,
+            files::transfer_discard,
+            files::transfer_start,
+            files::op_cancel,
         ])
         .run(tauri::generate_context!())
         .expect("error while running sshx");

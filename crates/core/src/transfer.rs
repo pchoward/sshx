@@ -15,7 +15,7 @@ use crate::fs::{FileKind, posix};
 use crate::local_fs;
 use crate::remote_fs::{RemoteFs, StopToken};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Direction {
     Upload,

@@ -183,3 +183,82 @@ dl.kv dt { color: var(--muted); } dl.kv dd { margin: 0; word-break: break-all; }
 
 .toast { position: fixed; bottom: 34px; left: 50%; transform: translateX(-50%); background: var(--danger); color: #fff; padding: 6px 8px 6px 12px; border-radius: 6px; display: flex; gap: 8px; align-items: center; z-index: 40; box-shadow: var(--shadow); }
 .toast button { background: none; border: 0; color: #fff; }
+
+/* pointer drag */
+body.dragging, body.dragging * { cursor: grabbing !important; }
+.drag-ghost { position: fixed; z-index: 50; pointer-events: none; background: var(--accent); color: var(--accent-fg); padding: 2px 8px; border-radius: 4px; box-shadow: var(--shadow); white-space: nowrap; }
+.tab.drop-before { box-shadow: inset 2px 0 0 var(--sel-strong); }
+.tab.drop-after { box-shadow: inset -2px 0 0 var(--sel-strong); }
+.tab-kind { display: inline-flex; color: var(--muted); }
+.tab-kind svg { width: 13px; height: 13px; }
+
+/* file browser */
+.sftp-view { flex: 1; flex-direction: column; min-height: 0; background: var(--bg); }
+.sftp-bar { display: flex; align-items: center; gap: 8px; padding: 4px 6px; border-bottom: 1px solid var(--border); background: var(--bg2); }
+.sftp-bar button { display: inline-flex; align-items: center; gap: 4px; }
+.sftp-bar .check { margin: 0; }
+.seg { display: inline-flex; }
+.seg button { border-radius: 0; }
+.seg button:first-child { border-radius: 4px 0 0 4px; }
+.seg button:last-child { border-radius: 0 4px 4px 0; border-left: 0; }
+.seg button.on { background: var(--sel); border-color: var(--sel-strong); }
+.sftp-panes { flex: 1; display: flex; gap: 4px; padding: 4px; min-height: 0; }
+.sftp-view.os-drag .filepane[data-drop-side="remote"] { outline: 2px dashed var(--sel-strong); outline-offset: -2px; }
+
+.filepane { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--border); border-radius: 4px; }
+.filepane.focused { border-color: var(--sel-strong); }
+.filepane.drop-target { outline: 2px solid var(--sel-strong); outline-offset: -2px; }
+.filepane.placeholder { align-items: center; justify-content: center; color: var(--muted); }
+.pane-nav { display: flex; align-items: center; gap: 2px; padding: 3px 4px; border-bottom: 1px solid var(--border); }
+.pane-title { font-weight: 600; padding: 0 6px 0 2px; white-space: nowrap; max-width: 30%; overflow: hidden; text-overflow: ellipsis; }
+.places { width: 74px; padding: 0 2px; }
+.crumbs { flex: 1; display: flex; align-items: center; min-width: 0; overflow: hidden; height: 24px; border: 1px solid var(--border); border-radius: 4px; padding: 0 2px; background: var(--bg2); cursor: text; }
+.crumb-wrap { display: inline-flex; align-items: center; flex: none; }
+.crumb-wrap:last-child { flex: 0 1 auto; min-width: 0; }
+.crumb { border: 0; background: none; padding: 0 3px; min-height: 20px; border-radius: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.crumb-sep { color: var(--muted); }
+.path-input { flex: 1; }
+.pane-tools { display: flex; align-items: center; gap: 8px; padding: 3px 4px; border-bottom: 1px solid var(--border); }
+.pane-tools .filter { width: 180px; }
+.pane-tools .check { margin: 0; }
+.pane-tools button.small { min-height: 22px; padding: 1px 8px; }
+.pane-error { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 8px; background: var(--warn-bg); color: var(--warn); border-bottom: 1px solid var(--border); }
+.pane-error pre { flex-basis: 100%; }
+.grow { flex: 1; min-width: 0; }
+
+.filelist { flex: 1; overflow: auto; position: relative; outline: none; }
+.filelist:focus-visible { outline: none; }
+.file-head { position: sticky; top: 0; z-index: 2; display: grid; height: 22px; background: var(--bg2); border-bottom: 1px solid var(--border); }
+.file-head button { border: 0; border-right: 1px solid var(--border); border-radius: 0; background: none; text-align: left; min-height: 0; padding: 0 6px; color: var(--muted); white-space: nowrap; overflow: hidden; }
+.file-head button.sorted { color: var(--fg); }
+.sort-arrow { font-size: 8px; margin-left: 4px; }
+.file-row { position: absolute; left: 0; right: 0; display: grid; height: 22px; align-items: center; border: 1px solid transparent; white-space: nowrap; }
+.file-row > span { overflow: hidden; text-overflow: ellipsis; padding: 0 6px; min-width: 0; }
+.file-row:hover { background: var(--hover); }
+.file-row.selected { background: var(--sel); }
+.filelist:focus .file-row.cursor { border-color: var(--sel-strong); }
+.file-row.drop-inside { background: var(--sel); outline: 1px dashed var(--sel-strong); outline-offset: -1px; }
+.file-row.dim .fname { opacity: 0.7; }
+.cell-name { display: flex; align-items: center; gap: 5px; }
+.cell-name .rename { height: 20px; flex: 1; }
+.fname { overflow: hidden; text-overflow: ellipsis; }
+.cell-size { text-align: right; font-variant-numeric: tabular-nums; }
+.cell-date { font-variant-numeric: tabular-nums; }
+.cell-perm { font-size: 11.5px; }
+.cell-owner, .cell-group { color: var(--muted); }
+.ic-file { color: var(--muted); }
+.pane-empty { position: absolute; top: 60px; left: 0; right: 0; text-align: center; color: var(--muted); pointer-events: none; }
+.pane-status { display: flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px; border-top: 1px solid var(--border); color: var(--muted); white-space: nowrap; overflow: hidden; }
+
+.transfers { max-height: 30%; overflow: auto; border-top: 1px solid var(--border); background: var(--bg2); }
+.transfers-head { display: flex; align-items: center; padding: 2px 8px; font-weight: 600; position: sticky; top: 0; background: var(--bg2); }
+.transfer { display: grid; grid-template-columns: minmax(160px, 2fr) 140px minmax(200px, 3fr) auto auto; gap: 10px; align-items: center; padding: 2px 8px; }
+.transfer pre { grid-column: 1 / -1; }
+.transfer-label, .transfer-status { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.transfer-status { color: var(--muted); font-variant-numeric: tabular-nums; }
+.transfer.failed .transfer-status { color: var(--danger); }
+.bar { height: 6px; background: var(--border); border-radius: 3px; overflow: hidden; }
+.bar > div { height: 100%; background: var(--accent); transition: width 0.1s linear; }
+.transfer.done .bar > div { background: var(--ok); }
+.transfer.failed .bar > div { background: var(--danger); }
+.transfer.stopped .bar > div { background: var(--muted); }

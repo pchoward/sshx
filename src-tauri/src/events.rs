@@ -16,19 +16,10 @@ pub enum TabEvent {
         state: TabState,
     },
     /// Connection is up; what to show in the status bar.
-    Connected {
-        host: String,
-        port: u16,
-        username: String,
-        host_key_algorithm: String,
-        host_key_fingerprint: String,
-        legacy_algorithms: bool,
-        /// Negotiated algorithms; `None` if they couldn't be determined.
-        kex: Option<String>,
-        cipher: Option<String>,
-        /// `None` for AEAD ciphers, which need no separate MAC.
-        mac: Option<String>,
-        keepalive_secs: u32,
+    Connected(ConnInfo),
+    /// The shell's working directory changed (OSC 7/633/1337 or a probe).
+    Cwd {
+        path: String,
     },
     /// Terminal output, base64.
     Data {
@@ -45,6 +36,28 @@ pub enum TabEvent {
     Exit {
         code: Option<u32>,
     },
+}
+
+/// What a connection tells the status bar. Shared by every tab on it.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnInfo {
+    /// Registry id: file commands and linked tabs use it.
+    pub conn_id: String,
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+    pub host_key_algorithm: String,
+    pub host_key_fingerprint: String,
+    pub legacy_algorithms: bool,
+    /// Negotiated algorithms; `None` if they couldn't be determined.
+    pub kex: Option<String>,
+    pub cipher: Option<String>,
+    /// `None` for AEAD ciphers, which need no separate MAC.
+    pub mac: Option<String>,
+    pub keepalive_secs: u32,
+    /// The session's settings, for tabs opened on this connection later.
+    pub session_id: Option<Uuid>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
@@ -141,10 +154,33 @@ pub enum PromptAnswer {
 #[serde(rename_all = "camelCase")]
 pub struct ConnectRequest {
     pub tab_id: String,
+    #[serde(default)]
+    pub kind: TabKind,
     pub session_id: Option<Uuid>,
     pub quick: Option<QuickTarget>,
+    /// Open on this live connection instead of logging in again.
+    pub conn_id: Option<String>,
+    /// Terminal: `cd` here after the shell starts ("Open terminal here").
+    pub start_dir: Option<String>,
+    #[serde(default = "default_cols")]
     pub cols: u32,
+    #[serde(default = "default_rows")]
     pub rows: u32,
+}
+
+fn default_cols() -> u32 {
+    80
+}
+fn default_rows() -> u32 {
+    24
+}
+
+#[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum TabKind {
+    #[default]
+    Terminal,
+    Sftp,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -170,4 +206,53 @@ pub struct AppInfo {
     pub log_dir: String,
     pub keychain_available: bool,
     pub keychain_error: Option<String>,
+}
+
+/// A directory listing with the path it resolved to.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Listing {
+    pub path: String,
+    pub parent: Option<String>,
+    pub entries: Vec<sshx_core::FileEntry>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalPlaces {
+    pub home: String,
+    pub roots: Vec<String>,
+    pub temp: String,
+    /// "/" or "\\"
+    pub separator: String,
+}
+
+/// Streamed to the UI while a transfer runs.
+#[derive(Debug, Clone, Serialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum TransferEvent {
+    Progress(sshx_core::transfer::Progress),
+    Done {
+        /// `None` = finished; otherwise the plain-language error.
+        error: Option<String>,
+        detail: Option<String>,
+        stopped: bool,
+    },
+}
+
+/// What a planned transfer will do, for the confirmation/conflict dialog.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanSummary {
+    pub plan_id: String,
+    pub files: u64,
+    pub total_bytes: u64,
+    pub conflicts: u64,
+    /// First few conflicting destination paths.
+    pub conflict_examples: Vec<String>,
+    pub skipped: Vec<String>,
 }

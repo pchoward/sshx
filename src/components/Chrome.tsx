@@ -3,7 +3,8 @@
 import { useState } from "react";
 import { useApp, type Tab } from "../store/app";
 import { parseTarget } from "../lib/tree";
-import { IconPlay, IconRecord, IconRefresh, IconSearch, IconSidebar, IconStop, IconTheme } from "./Icons";
+import { beginPointerDrag, consumeDragClick, useDrag } from "../lib/drag";
+import { IconFiles, IconPlay, IconRecord, IconRefresh, IconSearch, IconSidebar, IconStop, IconTheme } from "./Icons";
 
 export function Toolbar() {
   const [host, setHost] = useState("");
@@ -42,17 +43,28 @@ export function Toolbar() {
         </button>
       </form>
       <div className="spacer" />
+      <button
+        className="icon"
+        title={active?.kind === "sftp" && active.linkedTo ? "Back to the terminal (Ctrl+Alt+S)" : "Open a file browser in the shell's folder (Ctrl+Alt+S)"}
+        disabled={!active || (active.kind === "terminal" ? active.state !== "connected" : !active.linkedTo)}
+        onClick={() => {
+          if (active?.kind === "terminal") a.openLinkedSftp(active.id);
+          else if (active?.linkedTo) a.activateTab(active.linkedTo);
+        }}
+      >
+        <IconFiles />
+      </button>
       <button className="icon" title="Disconnect" disabled={!live} onClick={() => active && a.disconnect(active.id)}><IconStop /></button>
       <button className="icon" title="Reconnect" disabled={!active || !!live} onClick={() => active && a.reconnect(active.id)}><IconRefresh /></button>
       <button
         className="icon"
         title={active?.logPath ? `Stop logging (${active.logPath})` : "Start logging"}
-        disabled={!active || active.state !== "connected"}
+        disabled={!active || active.kind !== "terminal" || active.state !== "connected"}
         onClick={() => active && a.toggleLog(active.id)}
       >
         <IconRecord on={!!active?.logPath} />
       </button>
-      <button className="icon" title="Find in scrollback (Ctrl+Shift+F)" disabled={!active} onClick={() => a.setFindOpen(true)}><IconSearch /></button>
+      <button className="icon" title="Find in scrollback (Ctrl+Shift+F)" disabled={!active || active.kind !== "terminal"} onClick={() => a.setFindOpen(true)}><IconSearch /></button>
       <button
         className="icon"
         title={`Theme: ${theme}`}
@@ -75,39 +87,62 @@ const stateLabel: Record<Tab["state"], string> = {
 export function TabBar() {
   const tabs = useApp((s) => s.tabs);
   const activeId = useApp((s) => s.activeTabId);
+  const over = useDrag((s) => s.over);
   const a = useApp.getState();
-  const [dragIdx, setDragIdx] = useState<number | null>(null);
+
+  // Reorder with pointer events (HTML5 drag is off in the webview, see lib/drag.ts).
+  const target = (el: Element | null, x: number) => {
+    const t = el?.closest<HTMLElement>("[data-tab-id]");
+    if (!t) return null;
+    const r = t.getBoundingClientRect();
+    return { id: t.dataset.tabId!, after: x > r.left + r.width / 2 };
+  };
+  const startDrag = (e: React.PointerEvent, id: string, title: string) =>
+    beginPointerDrag(e, {
+      onStart: () => ({ kind: "tab", label: title, data: id }),
+      onMove: (x, _y, el) => {
+        const t = target(el, x);
+        const k = t ? `tab|${t.id}|${t.after ? "after" : "before"}` : null;
+        if (useDrag.getState().over !== k) useDrag.setState({ over: k });
+      },
+      onDrop: (x, _y, el) => {
+        const t = target(el, x);
+        if (!t || t.id === id) return;
+        const next = useApp.getState().tabs.slice();
+        const from = next.findIndex((x) => x.id === id);
+        const [m] = next.splice(from, 1);
+        const to = next.findIndex((x) => x.id === t.id) + (t.after ? 1 : 0);
+        next.splice(to, 0, m);
+        useApp.setState({ tabs: next });
+      },
+    });
+
   return (
     <div className="tabbar" role="tablist">
-      {tabs.map((t, i) => (
+      {tabs.map((t) => (
         <div
           key={t.id}
           role="tab"
+          data-tab-id={t.id}
           aria-selected={t.id === activeId}
-          className={`tab${t.id === activeId ? " active" : ""}`}
-          onMouseDown={(e) => {
+          className={`tab${t.id === activeId ? " active" : ""}${over === `tab|${t.id}|before` ? " drop-before" : ""}${over === `tab|${t.id}|after` ? " drop-after" : ""}`}
+          onPointerDown={(e) => {
             if (e.button === 1) {
               e.preventDefault();
               a.closeTab(t.id);
-            } else a.activateTab(t.id);
+              return;
+            }
+            a.activateTab(t.id);
+            startDrag(e, t.id, t.title);
           }}
-          draggable
-          onDragStart={() => setDragIdx(i)}
-          onDragOver={(e) => e.preventDefault()}
-          onDrop={() => {
-            if (dragIdx === null || dragIdx === i) return;
-            const next = tabs.slice();
-            const [m] = next.splice(dragIdx, 1);
-            next.splice(i, 0, m);
-            useApp.setState({ tabs: next });
-            setDragIdx(null);
-          }}
-          title={`${t.title} — ${stateLabel[t.state]}`}
+          onClick={() => consumeDragClick()}
+          title={`${t.title} — ${t.kind === "sftp" ? "files, " : ""}${stateLabel[t.state]}`}
         >
           <span className={`dot ${t.state}`} />
+          {t.kind === "sftp" && <span className="tab-kind" aria-label="File browser"><IconFiles /></span>}
           <span className="tab-title">{t.title}</span>
           {t.logPath && <span className="rec" title={`Logging to ${t.logPath}`}>●</span>}
-          <button className="tab-close" title="Close" onMouseDown={(e) => e.stopPropagation()} onClick={() => a.closeTab(t.id)}>×</button>
+          <button className="tab-close" title="Close" onPointerDown={(e) => e.stopPropagation()} onClick={() => a.closeTab(t.id)}>×</button>
         </div>
       ))}
     </div>
@@ -141,7 +176,11 @@ export function StatusBar() {
       {i?.legacyAlgorithms && <span className="warn" title="This session allows weak legacy algorithms">⚠ legacy algorithms allowed</span>}
       {tab.logPath && <span className="rec" title={tab.logPath}>● logging</span>}
       <span className="spacer" />
-      <span className="muted">{tab.terminal.backspace === "bs" ? "BS=^H" : "BS=^?"}</span>
+      {tab.kind === "sftp" ? (
+        <span className="muted">SFTP{tab.linkedTo && tab.follow ? " · following terminal" : ""}</span>
+      ) : (
+        <span className="muted">{tab.terminal.backspace === "bs" ? "BS=^H" : "BS=^?"}</span>
+      )}
     </div>
   );
 }

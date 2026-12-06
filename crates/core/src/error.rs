@@ -91,6 +91,11 @@ impl Error {
         }
     }
 
+    /// For callers outside the crate (the app's own local path handling).
+    pub fn fs_io_pub(op: &'static str, path: &std::path::Path, e: std::io::Error) -> Self {
+        Self::fs_io(op, path, e)
+    }
+
     pub(crate) fn fs_io(op: &'static str, path: &std::path::Path, e: std::io::Error) -> Self {
         use std::io::ErrorKind as K;
         let reason = match e.kind() {

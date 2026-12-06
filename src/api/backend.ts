@@ -5,6 +5,12 @@
 import type {
   AppInfo,
   ConnectRequest,
+  DirSize,
+  Direction,
+  Listing,
+  LocalPlaces,
+  PlanSummary,
+  TransferEvent,
   Prompt,
   PromptAnswer,
   SecretStatus,
@@ -28,7 +34,40 @@ export interface Backend {
   onPrompt(cb: (p: Prompt) => void): () => void;
   onPromptClosed(cb: (id: number) => void): () => void;
   pickKeyFile(): Promise<string | null>;
+  pickFolder(title: string): Promise<string | null>;
+  pickFiles(title: string): Promise<string[]>;
+
+  // Remote files, on a live connection. Rejections carry a CmdError.
+  fsList(connId: string, path: string): Promise<Listing>;
+  fsMkdir(connId: string, path: string): Promise<void>;
+  fsRename(connId: string, from: string, to: string): Promise<void>;
+  fsRemove(connId: string, paths: string[], opId: string): Promise<void>;
+  fsDirSize(connId: string, path: string, opId: string): Promise<DirSize>;
+  /** Working directory of a terminal tab's shell, if it can be found. */
+  termCwd(tabId: string): Promise<string | null>;
+  termFollow(tabId: string, on: boolean): void;
+
+  localPlaces(): Promise<LocalPlaces>;
+  localList(path: string): Promise<Listing>;
+  localMkdir(path: string): Promise<void>;
+  localRename(from: string, to: string): Promise<void>;
+  localRemove(paths: string[], opId: string): Promise<void>;
+  localDirSize(path: string, opId: string): Promise<DirSize>;
+
+  transferPlan(connId: string, direction: Direction, sources: string[], destDir: string, planId: string): Promise<PlanSummary>;
+  transferDiscard(planId: string): void;
+  transferStart(planId: string, overwrite: boolean, onEvent: (ev: TransferEvent) => void): Promise<void>;
+  /** Stop a long operation (delete, folder size, plan, transfer). */
+  opCancel(opId: string): void;
+
+  /** Files dragged in from the OS. Positions are CSS pixels in the window. */
+  onFileDrop(cb: (ev: FileDropEvent) => void): () => void;
 }
+
+export type FileDropEvent =
+  | { type: "over"; x: number; y: number; paths: string[] }
+  | { type: "drop"; x: number; y: number; paths: string[] }
+  | { type: "leave" };
 
 export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -66,6 +105,62 @@ async function tauriBackend(): Promise<Backend> {
       const { open } = await import("@tauri-apps/plugin-dialog");
       const r = await open({ multiple: false, directory: false, title: "Choose a private key" });
       return typeof r === "string" ? r : null;
+    },
+    pickFolder: async (title) => {
+      const { open } = await import("@tauri-apps/plugin-dialog");
+      const r = await open({ multiple: false, directory: true, title });
+      return typeof r === "string" ? r : null;
+    },
+
+    pickFiles: async (title) => {
+      const { open } = await import("@tauri-apps/plugin-dialog");
+      const r = await open({ multiple: true, directory: false, title });
+      return Array.isArray(r) ? r : typeof r === "string" ? [r] : [];
+    },
+
+    fsList: (connId, path) => invoke("fs_list", { connId, path }),
+    fsMkdir: (connId, path) => invoke("fs_mkdir", { connId, path }),
+    fsRename: (connId, from, to) => invoke("fs_rename", { connId, from, to }),
+    fsRemove: (connId, paths, opId) => invoke("fs_remove", { connId, paths, opId }),
+    fsDirSize: (connId, path, opId) => invoke("fs_dir_size", { connId, path, opId }),
+    termCwd: (tabId) => invoke("term_cwd", { tabId }),
+    termFollow: (tabId, on) => fire("term_follow", { tabId, on }),
+
+    localPlaces: () => invoke("local_places"),
+    localList: (path) => invoke("local_list", { path }),
+    localMkdir: (path) => invoke("local_mkdir", { path }),
+    localRename: (from, to) => invoke("local_rename", { from, to }),
+    localRemove: (paths, opId) => invoke("local_remove", { paths, opId }),
+    localDirSize: (path, opId) => invoke("local_dir_size", { path, opId }),
+
+    transferPlan: (connId, direction, sources, destDir, planId) =>
+      invoke("transfer_plan", { connId, direction, sources, destDir, planId }),
+    transferDiscard: (planId) => fire("transfer_discard", { planId }),
+    transferStart: (planId, overwrite, onEvent) => {
+      const ch = new Channel<TransferEvent>();
+      ch.onmessage = onEvent;
+      return invoke("transfer_start", { planId, overwrite, onEvent: ch });
+    },
+    opCancel: (opId) => fire("op_cancel", { opId }),
+
+    onFileDrop: (cb) => {
+      let paths: string[] = [];
+      const un = import("@tauri-apps/api/webview").then(({ getCurrentWebview }) =>
+        getCurrentWebview().onDragDropEvent((e) => {
+          const p = e.payload;
+          if (p.type === "leave") return cb({ type: "leave" });
+          // Physical pixels from the OS; the DOM wants CSS pixels.
+          const r = window.devicePixelRatio || 1;
+          const x = p.position.x / r;
+          const y = p.position.y / r;
+          if (p.type === "enter") paths = p.paths;
+          if (p.type === "drop") cb({ type: "drop", x, y, paths: p.paths });
+          else cb({ type: "over", x, y, paths });
+        }),
+      );
+      return () => {
+        un.then((f) => f());
+      };
     },
   };
 }
