@@ -277,6 +277,8 @@ export function mockBackend(): Backend {
   }, 100);
 
   let tree = sampleTree();
+  let importId: string | null = null;
+  let imported = sampleTree();
   const secrets = new Map<string, string>();
   const tabs = new Map<string, { emit: (e: TabEvent) => void; line: string; user: string; host: string }>();
   const promptCbs = new Set<(p: Prompt) => void>();
@@ -304,6 +306,34 @@ export function mockBackend(): Backend {
     sessionsLoad: async () => structuredClone(tree),
     sessionsSave: async (t) => {
       tree = structuredClone(t);
+    },
+    pickImportFile: async () => "/home/me/example-sessions",
+    importPreview: async () => {
+      importId = crypto.randomUUID();
+      imported = sampleTree();
+      return { id: importId, nodes: imported.nodes, passwordIds: [], unavailablePasswords: 0 };
+    },
+    importApply: async (id, selected, name) => {
+      if (id !== importId) throw new Error("Load the import preview again");
+      const filter = (nodes: SessionTree["nodes"]): SessionTree["nodes"] => nodes.flatMap<SessionTree["nodes"][number]>((node) => {
+        if (node.type === "session") return selected.includes(node.id) ? [node] : [];
+        const children = filter(node.children);
+        return children.length ? [{ ...node, children }] : [];
+      });
+      tree.nodes.push({ ...newFolder(name), children: filter(imported.nodes) });
+      importId = null;
+      return structuredClone(tree);
+    },
+    importDiscard: (id) => {
+      if (id === importId) importId = null;
+    },
+    exportSessions: async () => {
+      const url = URL.createObjectURL(new Blob([JSON.stringify({ version: 1, nodes: tree.nodes }, null, 2)], { type: "application/json" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "sshx-sessions.json";
+      link.click();
+      URL.revokeObjectURL(url);
     },
     secretStatus: async (id) => ({
       password: secrets.has(id + ":password"),

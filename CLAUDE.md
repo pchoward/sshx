@@ -21,6 +21,11 @@ Spec: `SPEC.md`. Plan: `docs/plan.md`. Decisions: `docs/decisions.md`. Research:
 - `tests/docker/` – integration test server (ports 2221 modern, 2222 legacy-only, 2223 no-SFTP, 1080 SOCKS5 and 8888 HTTP proxies into the container) + TEST-ONLY keys.
 - `research/` – git-ignored clones of reference projects. Netcatty and muon-ssh are GPL: ideas only, never copy code.
 
+Session imports are parsed by `crates/core/src/import/`. The Tauri adapter in
+`src-tauri/src/importing.rs` keeps passwords in memory between preview and
+confirmation. Only session metadata crosses IPC. Native JSON exports contain
+session nodes and no keychain data.
+
 ## Commands
 ```bash
 # test server (CI does this too)

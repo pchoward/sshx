@@ -132,6 +132,8 @@ interface AppStore {
 
   init(): Promise<void>;
   setTree(nodes: TreeNode[]): void;
+  applyImport(id: Uuid, selected: Uuid[], folder: string, includePasswords: boolean): Promise<void>;
+  exportSessions(): Promise<void>;
   select(id: Uuid, mode: "single" | "toggle" | "range", visibleIds?: Uuid[]): void;
   setSearch(s: string): void;
   toggleFolder(id: Uuid): void;
@@ -193,11 +195,16 @@ export const errInfo = (e: unknown): { message: string; detail: string } =>
 const defaultTerminal = newSession().terminal;
 
 export const useApp = create<AppStore>((set, get) => {
+  let sessionWrite = Promise.resolve();
+  const serializeSessionWrite = (write: () => Promise<void>) => {
+    const result = sessionWrite.then(write);
+    sessionWrite = result.catch(() => {});
+    return result;
+  };
   const persist = (nodes: TreeNode[]) => {
     const tree = { ...get().tree, nodes };
     set({ tree });
-    backend()
-      .then((b) => b.sessionsSave(tree))
+    serializeSessionWrite(async () => (await backend()).sessionsSave(tree))
       .catch((e) => set({ error: `Could not save sessions: ${e}` }));
   };
 
@@ -249,6 +256,14 @@ export const useApp = create<AppStore>((set, get) => {
     },
 
     setTree: (nodes) => persist(nodes),
+    applyImport: (id, selected, folder, includePasswords) => serializeSessionWrite(async () => {
+      const tree = await (await backend()).importApply(id, selected, folder, includePasswords);
+      set({ tree });
+    }),
+    exportSessions: async () => {
+      await sessionWrite;
+      await (await backend()).exportSessions();
+    },
 
     select(id, mode, visibleIds) {
       const { selected, anchor } = get();
@@ -610,8 +625,7 @@ export const useApp = create<AppStore>((set, get) => {
     saveTreeExtras(patch) {
       const tree = { ...get().tree, ...patch };
       set({ tree });
-      backend()
-        .then((b) => b.sessionsSave(tree))
+      serializeSessionWrite(async () => (await backend()).sessionsSave(tree))
         .catch((e) => set({ error: `Could not save settings: ${e}` }));
     },
     toggleBookmark(target, path) {

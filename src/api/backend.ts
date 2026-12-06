@@ -30,6 +30,8 @@ import type {
   PromptAnswer,
   SecretStatus,
   SessionTree,
+  ImportPreview,
+  ImportSource,
   TabEvent,
   Uuid,
 } from "./types";
@@ -38,6 +40,11 @@ export interface Backend {
   appInfo(): Promise<AppInfo>;
   sessionsLoad(): Promise<SessionTree>;
   sessionsSave(tree: SessionTree): Promise<void>;
+  pickImportFile(): Promise<string | null>;
+  importPreview(source: ImportSource, path: string | null): Promise<ImportPreview>;
+  importApply(id: Uuid, selected: Uuid[], folder: string, includePasswords: boolean): Promise<SessionTree>;
+  importDiscard(id: Uuid): void;
+  exportSessions(): Promise<void>;
   secretStatus(sessionId: Uuid): Promise<SecretStatus>;
   secretSet(sessionId: Uuid, kind: "password" | "passphrase" | "proxyPassword", value: string | null): Promise<void>;
   connect(req: ConnectRequest, onEvent: (ev: TabEvent) => void): Promise<void>;
@@ -144,6 +151,18 @@ async function tauriBackend(): Promise<Backend> {
     appInfo: () => invoke("app_info"),
     sessionsLoad: () => invoke("sessions_load"),
     sessionsSave: (tree) => invoke("sessions_save", { tree }),
+    pickImportFile: async () => {
+      const { open } = await import("@tauri-apps/plugin-dialog");
+      return open({ multiple: false, directory: false, title: "Choose a session import file" });
+    },
+    importPreview: (source, path) => invoke("import_preview", { source, path }),
+    importApply: (id, selected, folder, includePasswords) => invoke("import_apply", { id, selected, folder, includePasswords }),
+    importDiscard: (id) => fire("import_discard", { id }),
+    exportSessions: async () => {
+      const { save } = await import("@tauri-apps/plugin-dialog");
+      const path = await save({ defaultPath: "sshx-sessions.json", filters: [{ name: "SSHX sessions", extensions: ["json"] }] });
+      if (path) await invoke("export_sessions", { path });
+    },
     secretStatus: (sessionId) => invoke("secret_status", { sessionId }),
     secretSet: (sessionId, kind, value) => invoke("secret_set", { sessionId, kindName: kind, value }),
     connect: (req, onEvent) => {

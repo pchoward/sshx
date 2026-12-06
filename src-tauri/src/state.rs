@@ -37,6 +37,8 @@ pub struct AppState {
     pub data_dir: PathBuf,
     pub log_dir: PathBuf,
     pub sessions: SessionStore,
+    pub session_write: Mutex<()>,
+    pub import: Mutex<Option<(uuid::Uuid, sshx_core::import::ParsedImport)>>,
     pub secrets: Arc<dyn SecretStore>,
     pub broker: Arc<PromptBroker>,
     pub tabs: Mutex<HashMap<String, TabEntry>>,
@@ -57,6 +59,8 @@ impl AppState {
         let log_dir = data_dir.join("logs");
         Self {
             sessions: SessionStore::new(&data_dir),
+            session_write: Mutex::new(()),
+            import: Mutex::new(None),
             secrets: Arc::new(KeyringStore),
             broker,
             tabs: Mutex::new(HashMap::new()),

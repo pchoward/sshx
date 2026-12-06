@@ -3,5 +3,5 @@
   "identifier": "default",
   "description": "Main window: core events + file dialog only",
   "windows": ["main"],
-  "permissions": ["core:default", "dialog:allow-open"]
+  "permissions": ["core:default", "dialog:allow-open", "dialog:allow-save"]
 }

@@ -67,6 +67,15 @@ export interface Folder {
 
 export type TreeNode = Folder | SessionConfig;
 
+export type ImportSource = "openSsh" | "putty" | "winScp" | "fileZilla" | "secureCrt" | "sshx";
+
+export interface ImportPreview {
+  id: Uuid;
+  nodes: TreeNode[];
+  passwordIds: Uuid[];
+  unavailablePasswords: number;
+}
+
 export interface SessionTree {
   version: number;
   nodes: TreeNode[];
