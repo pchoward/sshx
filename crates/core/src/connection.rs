@@ -373,10 +373,19 @@ impl Connection {
         tokio::time::timeout(Duration::from_secs(15), async {
             let mut channel = self.open_session_channel().await?;
             channel.request_subsystem(true, "sftp").await?;
-            match channel.wait().await {
-                Some(ChannelMsg::Success) => Ok(channel),
-                Some(ChannelMsg::Failure) => Err(Error::NoSftp),
-                _ => Err(Error::Other("The SFTP channel closed during setup".into())),
+            loop {
+                match channel.wait().await {
+                    Some(ChannelMsg::Success) => return Ok(channel),
+                    Some(ChannelMsg::Failure) => {
+                        let _ = channel.close().await;
+                        return Err(Error::NoSftp);
+                    }
+                    Some(ChannelMsg::Close | ChannelMsg::Eof | ChannelMsg::ExitStatus { .. })
+                    | None => {
+                        return Err(Error::Other("The SFTP channel closed during setup".into()));
+                    }
+                    _ => {}
+                }
             }
         })
         .await

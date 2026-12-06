@@ -343,9 +343,21 @@ impl Scp {
             .exec(true, format!("export LC_ALL=C; {command}"))
             .await?;
         // A request acknowledgement precedes stdout; retain remaining packets.
-        match channel.wait().await {
-            Some(ChannelMsg::Success) => Ok(channel),
-            _ => Err(Error::Other("The server refused SSH file commands".into())),
+        loop {
+            match channel.wait().await {
+                Some(ChannelMsg::Success) => return Ok(channel),
+                Some(
+                    ChannelMsg::Failure
+                    | ChannelMsg::Close
+                    | ChannelMsg::Eof
+                    | ChannelMsg::ExitStatus { .. },
+                )
+                | None => {
+                    let _ = channel.close().await;
+                    return Err(Error::Other("The server refused SSH file commands".into()));
+                }
+                _ => {}
+            }
         }
     }
 }
