@@ -1,0 +1,9 @@
+Windows Registry Editor Version 5.00
+
+[HKEY_CURRENT_USER\SOFTWARE\Martin Prikryl\WinSCP 2\Sessions\Work%20Sites/Production/Primary]
+"HostName"="primary.example"
+"PortNumber"=dword:00000898
+"UserName"="deploy"
+"FSProtocol"=dword:00000002
+"PublicKeyFile"="C:\\keys\\deploy.ppk"
+"Password"="fixture-value"
