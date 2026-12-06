@@ -30,7 +30,7 @@ npm run dev                                           # UI in a browser with the
 cargo fmt --all
 cargo clippy --workspace --all-targets -- -D warnings
 SSHX_REQUIRE_IT=1 cargo test --workspace     # integration tests fail instead of skip if the server is down
-npx tauri build --debug --no-bundle && tests/e2e/run.sh   # E2E; needs xvfb, gnome-keyring, webkit2gtk-driver, tauri-driver
+npx tauri build --debug --no-bundle && tests/e2e/run.sh   # E2E; needs xvfb, gnome-keyring, WebKitWebDriver, tauri-driver
 cargo clippy -p sshx-core --tests --target x86_64-pc-windows-gnu -- -D warnings   # type-check Windows-only code
 ```
 

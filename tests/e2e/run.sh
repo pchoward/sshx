@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run the desktop E2E test on Linux: Xvfb + D-Bus session + unlocked
 # gnome-keyring + tauri-driver. Needs: xvfb, dbus-x11, gnome-keyring,
-# webkit2gtk-driver, `cargo install tauri-driver`, a built app
+# WebKitWebDriver (webkit2gtk-driver or webkitgtk-webdriver), `cargo install tauri-driver`, a built app
 # (npx tauri build --debug --no-bundle) and the Docker test server.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
