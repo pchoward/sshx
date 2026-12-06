@@ -5,6 +5,8 @@
 - Added an Appearance dialog with system, light, and dark themes, plus terminal color scheme import from iTerm2 and Windows Terminal.
 - Added resizable side-by-side and stacked panes for existing terminal, browser, and editor tabs.
 - Added tear-off windows for live tabs. A detached terminal keeps its existing SSH connection and brings its recent scrollback into the new window.
+- Added CI builds for Windows MSI and portable EXE, macOS DMG, and Linux AppImage and DEB, with package checks and SHA-256 files. Added a README with desktop screenshots.
+- Updated Monaco’s HTML sanitizer dependency to a patched release.
 
 ## Phase 6 – In progress
 
