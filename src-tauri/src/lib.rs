@@ -4,6 +4,7 @@ mod commands;
 mod edit;
 mod events;
 mod files;
+mod importing;
 mod prompts;
 mod queue;
 mod state;
@@ -47,6 +48,10 @@ pub fn run() {
             commands::app_info,
             commands::sessions_load,
             commands::sessions_save,
+            importing::import_preview,
+            importing::import_apply,
+            importing::import_discard,
+            importing::export_sessions,
             commands::secret_status,
             commands::secret_set,
             commands::connect,

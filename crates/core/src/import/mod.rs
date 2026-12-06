@@ -24,6 +24,29 @@ pub struct ParsedImport {
     pub unavailable_passwords: usize,
 }
 
+fn validate_xml(input: &str, label: &str) -> Result<(), String> {
+    use quick_xml::{Reader, events::Event};
+
+    let mut reader = Reader::from_str(input);
+    let mut depth = 0usize;
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(_)) => {
+                depth += 1;
+                if depth > 64 {
+                    return Err(format!("{label} has too many nested folders"));
+                }
+            }
+            Ok(Event::End(_)) if depth > 0 => depth -= 1,
+            Ok(Event::Eof) if depth == 0 => return Ok(()),
+            Ok(Event::DocType(_) | Event::End(_) | Event::Eof) | Err(_) => {
+                return Err(format!("Invalid {label} XML"));
+            }
+            _ => {}
+        }
+    }
+}
+
 fn decode_name(name: &str) -> String {
     let mut input = name.as_bytes();
     let mut decoded = Vec::with_capacity(input.len());

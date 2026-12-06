@@ -85,6 +85,13 @@ input[type="checkbox"] { height: auto; margin: 0 6px 0 0; }
 .sidebar { width: 250px; min-width: 180px; display: flex; flex-direction: column; border-right: 1px solid var(--border); background: var(--bg2); resize: horizontal; overflow: hidden; }
 .sidebar-head { display: flex; gap: 2px; padding: 6px; border-bottom: 1px solid var(--border); }
 .sidebar-head .search { flex: 1; }
+.session-file-actions { display: flex; gap: 12px; padding: 4px 8px; border-bottom: 1px solid var(--border); }
+.import-field { display: grid; gap: 4px; margin-block: 8px; }
+.import-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-block: 8px; }
+.import-preview { max-height: 245px; overflow: auto; border: 1px solid var(--border); border-radius: 4px; padding: 5px; }
+.import-tree { list-style: none; padding-left: 18px; margin: 0; }
+.import-preview > .import-tree { padding-left: 0; }
+.import-tree label, .import-consent { display: flex; align-items: center; gap: 6px; padding-block: 3px; }
 .tree { flex: 1; overflow: auto; padding: 2px 0; outline: none; }
 .tree-empty { padding: 16px; color: var(--muted); text-align: center; }
 .row { display: flex; align-items: center; gap: 4px; height: var(--row); padding-right: 6px; white-space: nowrap; border: 1px solid transparent; }

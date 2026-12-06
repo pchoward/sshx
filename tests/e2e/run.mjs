@@ -47,6 +47,15 @@ async function wd(method, path, body) {
 }
 const $ = async (css) => (await wd("POST", "/elements", { using: "css selector", value: css })).map((e) => Object.values(e)[0]);
 const js = (script, ...args) => wd("POST", "/execute/sync", { script, args });
+async function invoke(command, options) {
+  const reply = await wd("POST", "/execute/async", {
+    script: `const done = arguments[2]; window.__TAURI_INTERNALS__.invoke(arguments[0], arguments[1])
+      .then(value => done({ value }), error => done({ error: String(error) }));`,
+    args: [command, options],
+  });
+  if (reply.error) throw new Error(reply.error);
+  return reply.value;
+}
 const click = (id) => wd("POST", `/element/${id}/click`, {});
 const type = (id, text) => wd("POST", `/element/${id}/value`, { text });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -178,6 +187,36 @@ try {
   await test("no secret written to the config dir", async () => {
     const walk = (d) => readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(d, e.name)) : [join(d, e.name)]));
     for (const f of walk(dataDir)) if (readFileSync(f, "utf8").includes("testpass")) throw new Error(`secret found in ${f}`);
+  });
+
+  await test("import preview keeps passwords private and keychain import requires consent", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "sshx-import-e2e-"));
+    const path = join(dir, "sitemanager.xml");
+    const credential = "import-fixture-password";
+    const encoded = Buffer.from(credential).toString("base64");
+    writeFileSync(path, `<FileZilla3><Servers><Folder>Nested<Server>
+      <Host>test.invalid</Host><Protocol>1</Protocol><Name>Imported E2E</Name>
+      <Pass encoding="base64">${encoded}</Pass></Server></Folder></Servers></FileZilla3>`);
+    for (const includePasswords of [false, true]) {
+      const preview = await invoke("import_preview", { source: "fileZilla", path });
+      if (preview.passwordIds.length !== 1) throw new Error("expected one available password");
+      if (JSON.stringify(preview).includes(credential) || JSON.stringify(preview).includes(encoded)) {
+        throw new Error("the preview contained password material");
+      }
+      const [sessionId] = preview.passwordIds;
+      await invoke("import_apply", {
+        id: preview.id, selected: [sessionId], folder: "E2E Import", includePasswords,
+      });
+      const status = await invoke("secret_status", { sessionId });
+      if (status.password !== includePasswords) throw new Error("keychain import did not follow consent");
+    }
+    const out = join(dir, "export.json");
+    await invoke("export_sessions", { path: out });
+    for (const file of [out, join(dataDir, "sessions.json")]) {
+      const body = readFileSync(file, "utf8");
+      if (!body.includes("Imported E2E")) throw new Error("imported session is missing");
+      if (body.includes(credential) || body.includes(encoded)) throw new Error("password material was written to session data");
+    }
   });
 
   await test("keyboard-interactive MFA (password + TOTP)", async () => {
