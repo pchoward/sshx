@@ -6,6 +6,8 @@ import { useEffect, useState } from "react";
 import type { ConflictChoice, QueueItem, QueueSettings } from "../api/types";
 import { baseName, formatDate, formatEta, formatSize } from "../lib/files";
 import { itemsFor, nextConflict, remaining, useQueue, type QueueTab } from "../store/queue";
+import { useApp } from "../store/app";
+import { findNode } from "../lib/tree";
 import { Modal } from "./Dialogs";
 import { IconChevron, IconDownload, IconUpload } from "./Icons";
 
@@ -146,8 +148,24 @@ const stateLabel: Record<QueueItem["state"], string> = {
   skipped: "Skipped",
 };
 
+/** Is a tab connected to this item's server? (The queue only runs on open connections.) */
+const useConnected = (t: QueueItem["target"]) =>
+  useApp((s) =>
+    s.tabs.some(
+      (tab) => tab.state === "connected" && tab.info?.host === t.host && tab.info.port === t.port && tab.info.username === t.username,
+    ),
+  );
+
+/** Open the saved session (or a quick connection) for a waiting item's server. */
+function connectTo(t: QueueItem["target"]) {
+  const a = useApp.getState();
+  if (t.sessionId && findNode(a.tree.nodes, t.sessionId)?.type === "session") a.openSession(t.sessionId, "sftp");
+  else a.quickConnect(t.host, t.port, t.username);
+}
+
 function QueueRow({ item: i }: { item: QueueItem }) {
   const live = useQueue((s) => s.live.get(i.id));
+  const connected = useConnected(i.target);
   const [open, setOpen] = useState(false);
   const q = useQueue.getState();
   const doneBytes = live?.doneBytes ?? i.doneBytes;
@@ -160,6 +178,7 @@ function QueueRow({ item: i }: { item: QueueItem }) {
     status = i.isDir ? "Creating folder" : `${formatSize(doneBytes)} of ${formatSize(i.size)}`;
     if (live && live.bps > 0) status += ` · ${formatSize(live.bps)}/s · ${formatEta(i.size - doneBytes, live.bps)}`;
   } else if (i.state === "failed" && i.error) status = i.error.message;
+  else if (i.state === "queued" && !connected) status = `Waiting for a connection to ${server}`;
   else if (i.state === "queued" && i.error) status = `Will retry: ${i.error.message}`;
   else if (i.state === "queued" && i.started) status = `Waiting (resumes at ${formatSize(i.doneBytes)})`;
   else if (i.state === "done" && i.writtenTo) status = `Done, saved as ${baseName(i.writtenTo)}`;
@@ -177,6 +196,11 @@ function QueueRow({ item: i }: { item: QueueItem }) {
       <span className="qactions">
         {(i.state === "queued" || i.state === "running") && (
           <button className="link small" onClick={() => q.pause([i.id])}>Pause</button>
+        )}
+        {i.state === "queued" && !connected && (
+          <button className="link small" onClick={() => connectTo(i.target)} title="Items wait for an open connection; they never connect on their own">
+            Connect
+          </button>
         )}
         {i.state === "paused" && <button className="link small" onClick={() => q.resume([i.id])}>Resume</button>}
         {i.state === "failed" && <button className="link small" onClick={() => q.resume([i.id])}>Retry</button>}

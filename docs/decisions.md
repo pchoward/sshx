@@ -69,7 +69,7 @@
 ## D9 – Drag and drop (Phase 3)
 
 - To receive files dragged in from Explorer/Finder, Tauri's native drop handler stays on. On Windows that handler disables HTML5 drag and drop inside the webview, so every in-app drag (session tree, tabs, file rows) is done with pointer events (`src/lib/drag.ts`).
-- **Drag *out* to Explorer is not done.** The plan was `tauri-plugin-drag` (MIT/Apache). Its current release depends on gtk 0.18 while Tauri 2.13 uses gtk 0.19, so adding it forces Cargo to an older Tauri that doesn't build. Options: (a) wait for an upstream release; (b) write a small Windows-only OLE drag source ourselves (a native drag that hands Explorer the files after downloading them to a temp folder), about a day of work; (c) keep "Download to…" only. **Your call**; until then "Download to…" and drag into the "This computer" pane cover it.
+- **Drag *out* to Explorer is not done.** The plan was `tauri-plugin-drag` (MIT/Apache). Its current release depends on gtk 0.18 while Tauri 2.13 uses gtk 0.19, so adding it forces Cargo to an older Tauri that doesn't build. Options: (a) wait for an upstream release; (b) write a small Windows-only OLE drag source ourselves (a native drag that hands Explorer the files after downloading them to a temp folder), about a day of work; (c) keep "Download to…" only. **Decided (option c):** "Download to…" and dragging into the "This computer" pane cover it; no native drag-out in v1.
 
 ## D10 – Transfers before the Phase 4 queue (Phase 3)
 
@@ -89,7 +89,7 @@
 ## D12 – The queue (Phase 4)
 
 - One item per file or folder, grouped by the drag/F5 that created them. A folder must be created before anything in it starts. Limits: 3 at once in total, 2 per server.
-- Items belong to a **server** (session, host, port, user), not a tab. They run on any open connection to that server and hold it open while running. With no connection, items wait. **They do not connect on their own**: a saved queue continues once you open a session to that server. **Review:** auto-connecting saved sessions for waiting items is possible but would prompt for passwords unexpectedly.
+- Items belong to a **server** (session, host, port, user), not a tab. They run on any open connection to that server and hold it open while running. With no connection, items wait. **They do not connect on their own**: a saved queue continues once you open a session to that server. A waiting row says "Waiting for a connection to user@host" and has a **Connect** button (opens the saved session's file browser, or a quick connection). Auto-connecting was left out because it could raise password prompts nobody asked for.
 - Conflicts are asked per file, when the file's turn comes (other files keep going). The answer can apply to the rest of the same transfer. Folders that already exist are merged, never asked about.
 - Automatic retries only for network-type errors (timeouts, closed channel). Permission and disk errors fail right away so you see them.
 - The UI gets a "changed" event and fetches a snapshot of the whole queue (at most ~5 a second), plus progress events 4 times a second. The list shows the first 500 rows. That is fine for thousands of files; a queue of 100k files would need paging (not done).
