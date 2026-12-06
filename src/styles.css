@@ -201,6 +201,7 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
 
 /* file browser */
 .sftp-view { flex: 1; flex-direction: column; min-height: 0; background: var(--bg); }
+.scp-banner { padding: 6px 10px; background: var(--panel); border-bottom: 1px solid var(--border); font-weight: 600; }
 .sftp-bar { display: flex; align-items: center; gap: 8px; padding: 4px 6px; border-bottom: 1px solid var(--border); background: var(--bg2); }
 .sftp-bar button { display: inline-flex; align-items: center; gap: 4px; }
 .sftp-bar .check { margin: 0; }

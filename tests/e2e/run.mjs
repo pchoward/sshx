@@ -32,6 +32,7 @@ writeFileSync(
           forwards: [{ id: sid(7), name: "ssh-inside", autoStart: true, kind: "local", bindHost: "127.0.0.1", bindPort: 25432, targetHost: "127.0.0.1", targetPort: 22 }],
         }),
         session(5, "via-jump", { host: "127.0.0.1", port: 22, jumpSession: sid(1), auth: { agent: false, password: true, keyboardInteractive: false } }),
+        session(8, "scp-only", { port: 2223 }),
       ] },
     ],
   }),
@@ -335,6 +336,37 @@ try {
     await js(`document.querySelector('[data-testid=conflict-ok]').click()`);
   };
 
+  await test("SCP fallback shows a banner and uploads and downloads through the queue", async () => {
+    await openSession("scp-only");
+    await acceptHostKey();
+    await answerPassword("testpass");
+    await waitConnected();
+    await ctrlAltS();
+    await one(".sftp-view[style*=flex] .scp-banner");
+    const dir = mkdtempSync(join(tmpdir(), "sshx-e2e-scp-"));
+    const source = join(dir, "src");
+    const destination = join(dir, "dst");
+    mkdirSync(source);
+    mkdirSync(destination);
+    const name = `e2e-scp-${process.pid}.txt`;
+    const body = "SCP fallback queue round trip";
+    writeFileSync(join(source, name), body);
+    await goPath("local", source);
+    await waitRows("local", name, (names) => names.includes(name));
+    await selectRow("local", name);
+    const before = await queueCount("done");
+    await key("local", "F5");
+    await waitTransfersDone(before + 1);
+    await waitRows("remote", name, (names) => names.includes(name));
+    await goPath("local", destination);
+    await selectRow("remote", name);
+    await key("remote", "F5");
+    await waitTransfersDone(before + 2);
+    if (readFileSync(join(destination, name), "utf8") !== body) throw new Error("SCP round trip changed the contents");
+    await closeActiveTab();
+    await closeActiveTab();
+  });
+
   await test("Ctrl+Alt+S opens the file browser in the shell's folder; follow terminal", async () => {
     await openSession("kc-save");
     await waitConnected();
@@ -365,6 +397,7 @@ try {
   });
 
   await test("file operations: new folder, rename, upload, download, overwrite, delete", async () => {
+    const doneBefore = await queueCount("done");
     const up = mkdtempSync(join(tmpdir(), "sshx-up-"));
     const down = mkdtempSync(join(tmpdir(), "sshx-down-"));
     const payload = "sshx e2e " + "x".repeat(300000) + "\n";
@@ -392,13 +425,13 @@ try {
     await waitRows("local", "local file", (n) => n.includes("e2e-upload.txt"));
     await selectRow("local", "e2e-upload.txt");
     await key("local", "F5");
-    await waitTransfersDone(1);
+    await waitTransfersDone(doneBefore + 1);
     await waitRows("remote", "uploaded file", (n) => n.includes("e2e-upload.txt"));
 
     await goPath("local", down);
     await selectRow("remote", "e2e-upload.txt");
     await key("remote", "F5");
-    await waitTransfersDone(2);
+    await waitTransfersDone(doneBefore + 2);
     if (readFileSync(join(down, "e2e-upload.txt"), "utf8") !== payload) throw new Error("downloaded content differs");
 
     // Same download again: the file exists, so ask; overwrite.
@@ -407,7 +440,7 @@ try {
     await waitFor("conflict dialog", async () => /already exists/.test((await modalTitle()) ?? ""));
     await shot("6-conflict");
     await answerConflict("overwrite");
-    await waitTransfersDone(3);
+    await waitTransfersDone(doneBefore + 3);
     if (readFileSync(join(down, "e2e-upload.txt"), "utf8") !== payload) throw new Error("overwrite did not replace the file");
     await shot("7-transfers");
 

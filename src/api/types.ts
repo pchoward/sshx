@@ -225,6 +225,7 @@ export interface Listing {
   path: string;
   parent: string | null;
   entries: FileEntry[];
+  scpFallback: boolean;
 }
 
 export interface LocalPlaces {

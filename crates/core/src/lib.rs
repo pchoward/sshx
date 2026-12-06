@@ -17,6 +17,7 @@ pub mod negotiated;
 pub mod proxy;
 pub mod queue;
 pub mod remote_fs;
+mod scp;
 pub mod secrets;
 pub mod sessions;
 pub mod shell;

@@ -223,6 +223,7 @@ pub struct Listing {
     pub path: String,
     pub parent: Option<String>,
     pub entries: Vec<sshx_core::FileEntry>,
+    pub scp_fallback: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]

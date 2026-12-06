@@ -55,22 +55,213 @@ pub(crate) fn kind_of(attrs: &FileAttributes) -> FileKind {
     }
 }
 
-pub struct RemoteFs {
+use crate::scp::Scp;
+
+enum Backend {
+    Sftp(SftpFs),
+    Scp { client: Scp, home: String },
+}
+
+pub struct RemoteFs(Backend);
+
+impl RemoteFs {
+    pub(crate) async fn new(raw: RawSftpSession) -> Result<Self> {
+        Ok(Self(Backend::Sftp(SftpFs::new(raw).await?)))
+    }
+
+    pub(crate) async fn new_scp(client: Scp) -> Result<Self> {
+        let home = client.canonicalize(".").await?;
+        Ok(Self(Backend::Scp { client, home }))
+    }
+
+    pub fn is_scp(&self) -> bool {
+        matches!(self.0, Backend::Scp { .. })
+    }
+
+    pub fn home(&self) -> &str {
+        match &self.0 {
+            Backend::Sftp(fs) => &fs.home,
+            Backend::Scp { home, .. } => home,
+        }
+    }
+
+    pub async fn canonicalize(&self, path: &str) -> Result<String> {
+        match &self.0 {
+            Backend::Sftp(fs) => fs.canonicalize(path).await,
+            Backend::Scp { client, .. } => client.canonicalize(path).await,
+        }
+    }
+
+    pub async fn list(&self, path: &str) -> Result<Vec<FileEntry>> {
+        match &self.0 {
+            Backend::Sftp(fs) => fs.list(path).await,
+            Backend::Scp { client, .. } => client.list(path).await,
+        }
+    }
+
+    pub async fn stat(&self, path: &str) -> Result<FileEntry> {
+        match &self.0 {
+            Backend::Sftp(fs) => fs.stat(path).await,
+            Backend::Scp { client, .. } => client
+                .stat(path, false)
+                .await?
+                .map(|metadata| metadata.entry)
+                .ok_or_else(|| {
+                    Error::fs_io(
+                        "read",
+                        std::path::Path::new(path),
+                        std::io::ErrorKind::NotFound.into(),
+                    )
+                }),
+        }
+    }
+
+    pub async fn exists(&self, path: &str) -> Result<bool> {
+        match &self.0 {
+            Backend::Sftp(fs) => fs.exists(path).await,
+            Backend::Scp { client, .. } => Ok(client.stat(path, false).await?.is_some()),
+        }
+    }
+
+    pub async fn mkdir(&self, path: &str) -> Result<()> {
+        match &self.0 {
+            Backend::Sftp(fs) => fs.mkdir(path).await,
+            Backend::Scp { client, .. } => client.mkdir(path).await,
+        }
+    }
+
+    pub async fn rename(&self, from: &str, to: &str) -> Result<()> {
+        match &self.0 {
+            Backend::Sftp(fs) => fs.rename(from, to).await,
+            Backend::Scp { client, .. } => client.rename(from, to, false).await,
+        }
+    }
+
+    pub async fn read_file(&self, path: &str, max: u64) -> Result<Vec<u8>> {
+        match &self.0 {
+            Backend::Sftp(fs) => fs.read_file(path, max).await,
+            Backend::Scp { client, .. } => client.read_file(path, max).await,
+        }
+    }
+
+    pub async fn write_file(&self, path: &str, data: &[u8]) -> Result<()> {
+        match &self.0 {
+            Backend::Sftp(fs) => fs.write_file(path, data).await,
+            Backend::Scp { client, .. } => client.write_file(path, data, false).await,
+        }
+    }
+
+    pub async fn create_private(&self, path: &str, data: &[u8]) -> Result<()> {
+        match &self.0 {
+            Backend::Sftp(fs) => fs.create_private(path, data).await,
+            Backend::Scp { client, .. } => client.write_file(path, data, true).await,
+        }
+    }
+
+    pub async fn set_permissions(&self, path: &str, mode: u32) -> Result<()> {
+        match &self.0 {
+            Backend::Sftp(fs) => fs.set_permissions(path, mode).await,
+            Backend::Scp { client, .. } => client.chmod(path, mode).await,
+        }
+    }
+
+    pub async fn change_attrs(
+        &self,
+        paths: &[String],
+        change: &AttrChange,
+        recurse: Recurse,
+        stop: &StopToken,
+        progress: impl FnMut(u64),
+    ) -> Result<ChangeReport> {
+        match &self.0 {
+            Backend::Sftp(fs) => {
+                fs.change_attrs(paths, change, recurse, stop, progress)
+                    .await
+            }
+            Backend::Scp { client, .. } => {
+                client
+                    .change_attrs(paths, change, recurse, stop, progress)
+                    .await
+            }
+        }
+    }
+
+    pub async fn symlink(&self, link: &str, target: &str) -> Result<()> {
+        match &self.0 {
+            Backend::Sftp(fs) => fs.symlink(link, target).await,
+            Backend::Scp { client, .. } => client.symlink(link, target).await,
+        }
+    }
+
+    pub async fn remove(&self, path: &str, stop: &StopToken) -> Result<()> {
+        let client = match &self.0 {
+            Backend::Scp { client, .. } => client,
+            Backend::Sftp(fs) => return fs.remove(path, stop).await,
+        };
+        if self.stat(path).await?.kind != FileKind::Dir {
+            stop.check()?;
+            return client.remove(path).await;
+        }
+        let mut stack = vec![(path.to_owned(), false)];
+        while let Some((dir, visited)) = stack.pop() {
+            stop.check()?;
+            if visited {
+                client.rmdir(&dir).await?;
+            } else {
+                stack.push((dir.clone(), true));
+                for entry in client.list(&dir).await? {
+                    stop.check()?;
+                    if entry.kind == FileKind::Dir {
+                        stack.push((entry.path, false));
+                    } else {
+                        client.remove(&entry.path).await?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub async fn dir_size(&self, path: &str, stop: &StopToken) -> Result<DirSize> {
+        let mut total = DirSize::default();
+        let mut stack = vec![path.to_owned()];
+        let mut first = true;
+        while let Some(dir) = stack.pop() {
+            stop.check()?;
+            let entries = match self.list(&dir).await {
+                Ok(entries) => entries,
+                Err(error) if first => return Err(error),
+                Err(_) => {
+                    total.errors += 1;
+                    continue;
+                }
+            };
+            first = false;
+            for entry in entries {
+                if entry.kind == FileKind::Dir {
+                    total.dirs += 1;
+                    stack.push(entry.path);
+                } else {
+                    total.files += 1;
+                    total.bytes += entry.size;
+                }
+            }
+        }
+        Ok(total)
+    }
+}
+
+struct SftpFs {
     raw: Arc<RawSftpSession>,
     home: String,
 }
 
-impl RemoteFs {
+impl SftpFs {
     pub(crate) async fn new(raw: RawSftpSession) -> Result<Self> {
-        raw.init().await.map_err(|_| Error::NoSftp)?;
+        raw.init().await?;
         let raw = Arc::new(raw);
         let home = realpath(&raw, ".").await?;
         Ok(Self { raw, home })
-    }
-
-    /// The login directory.
-    pub fn home(&self) -> &str {
-        &self.home
     }
 
     /// Absolute, normalized path (resolves `..`, `~`-less relative paths and symlinks).
@@ -442,39 +633,6 @@ impl RemoteFs {
             .map_err(|e| Error::fs_sftp("delete", path, e))?;
         Ok(())
     }
-
-    /// Total size of a folder (symlinks are counted, not followed).
-    /// Unreadable subfolders are counted in `errors` instead of failing.
-    pub async fn dir_size(&self, path: &str, stop: &StopToken) -> Result<DirSize> {
-        let mut total = DirSize::default();
-        let mut stack = vec![path.to_owned()];
-        let mut first = true;
-        while let Some(dir) = stack.pop() {
-            stop.check()?;
-            let entries = match self.list(&dir).await {
-                Ok(e) => e,
-                Err(e) if first => return Err(e),
-                Err(_) => {
-                    total.errors += 1;
-                    continue;
-                }
-            };
-            first = false;
-            for e in entries {
-                match e.kind {
-                    FileKind::Dir => {
-                        total.dirs += 1;
-                        stack.push(e.path);
-                    }
-                    _ => {
-                        total.files += 1;
-                        total.bytes += e.size;
-                    }
-                }
-            }
-        }
-        Ok(total)
-    }
 }
 
 async fn realpath(raw: &RawSftpSession, path: &str) -> Result<String> {
@@ -581,7 +739,7 @@ pub struct ChangeReport {
 }
 
 impl ChangeReport {
-    fn fail(&mut self, path: &str, e: Error) {
+    pub(crate) fn fail(&mut self, path: &str, e: Error) {
         self.failed += 1;
         if self.errors.len() < 20 {
             let reason = match &e {

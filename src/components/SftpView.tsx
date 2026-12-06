@@ -32,6 +32,7 @@ export function SftpView({ tab, active }: { tab: Tab; active: boolean }) {
   const [localPath, setLocalPath] = useState("");
   const [nav, setNav] = useState<{ path: string; seq: number } | undefined>();
   const [osOver, setOsOver] = useState(false);
+  const [scpConnId, setScpConnId] = useState<string>();
   const connId = tab.info?.connId;
   const a = useApp.getState();
   const linkedCwd = useApp((s) => (tab.linkedTo ? s.tabs.find((t) => t.id === tab.linkedTo)?.cwd : undefined));
@@ -74,7 +75,13 @@ export function SftpView({ tab, active }: { tab: Tab; active: boolean }) {
       side: "remote",
       sep: "/",
       windows: false,
-      list: async (p) => (await b).fsList(connId, p),
+      list: async (p) => {
+        const listing = await (await b).fsList(connId, p);
+        if (listing.scpFallback && useApp.getState().tabs.find((t) => t.id === tab.id)?.info?.connId === connId) {
+          setScpConnId(connId);
+        }
+        return listing;
+      },
       mkdir: async (p) => (await b).fsMkdir(connId, p),
       rename: async (f, t) => (await b).fsRename(connId, f, t),
       remove: async (ps, op) => (await b).fsRemove(connId, ps, op),
@@ -254,6 +261,9 @@ export function SftpView({ tab, active }: { tab: Tab; active: boolean }) {
           <IconTerminal /> Terminal here
         </button>
       </div>
+      {connId && scpConnId === connId && <div className="scp-banner" role="status">
+        SCP fallback active. This server does not provide SFTP.
+      </div>}
 
       <div className={`sftp-panes ${layout}`}>
         {commander && localSrc && (

@@ -1,5 +1,11 @@
 # Decisions
 
+## D18 – SCP fallback (Phase 6)
+
+- Switch to SCP on an explicit SFTP subsystem rejection. A stalled or broken SFTP channel still reports its own error. SCP uses separate exec channels on the same authenticated connection.
+- File browsing uses remote shell utilities. Names and metadata travel in NUL-delimited records. The legacy SCP protocol cannot transfer names containing line breaks.
+- SCP upload progress advances after the server acknowledges a segment and the segment is committed to the destination's partial file. SCP downloads keep the local partial file and read past its saved prefix on resume. SFTP still uses its pipelined copy engine.
+
 ## D1 – Backend: Tauri 2 + Rust + russh 0.66 / russh-sftp 4.0 (Phase 1, 2026-12-06)
 
 **Decision:** keep the default stack. No switch to Electron.

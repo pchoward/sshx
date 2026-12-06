@@ -107,7 +107,7 @@ impl client::Handler for ClientHandler {
 }
 
 pub struct Connection {
-    handle: Handle<ClientHandler>,
+    handle: Arc<Handle<ClientHandler>>,
     sftp: OnceCell<Arc<SftpSession>>,
     browse: OnceCell<Arc<RemoteFs>>,
     host_key: HostKeyInfo,
@@ -259,7 +259,7 @@ impl Connection {
             .as_ref()
             .and_then(|k| negotiate(&config.preferred, k));
         Ok(Self {
-            handle,
+            handle: Arc::new(handle),
             sftp: OnceCell::new(),
             browse: OnceCell::new(),
             host_key,
@@ -325,11 +325,14 @@ impl Connection {
     pub async fn browse(&self) -> Result<Arc<RemoteFs>> {
         self.browse
             .get_or_try_init(|| async {
-                let ch = self.open_session_channel().await?;
-                ch.request_subsystem(true, "sftp").await?;
-                Ok(Arc::new(
-                    RemoteFs::new(RawSftpSession::new(ch.into_stream())).await?,
-                ))
+                let fs = match self.request_sftp().await {
+                    Ok(ch) => RemoteFs::new(RawSftpSession::new(ch.into_stream())).await?,
+                    Err(Error::NoSftp) => {
+                        RemoteFs::new_scp(crate::scp::Scp::new(self.handle.clone())).await?
+                    }
+                    Err(error) => return Err(error),
+                };
+                Ok(Arc::new(fs))
             })
             .await
             .cloned()
@@ -346,23 +349,48 @@ impl Connection {
     /// A separate SFTP channel (bulk transfers use their own so browsing and
     /// the shell stay responsive).
     pub async fn open_sftp_session(&self) -> Result<SftpSession> {
-        let ch = self.open_session_channel().await?;
-        ch.request_subsystem(true, "sftp").await?;
-        // A server without the subsystem rejects the request; russh reports
-        // that as a channel failure / closed channel when the session starts.
-        SftpSession::new(ch.into_stream()).await.map_err(|e| {
-            tracing::debug!(error = %e, "SFTP subsystem failed");
-            Error::NoSftp
-        })
+        let ch = self.request_sftp().await?;
+        Ok(SftpSession::new(ch.into_stream()).await?)
     }
 
     /// A new SFTP channel for bulk copies (one per running transfer).
     pub async fn open_xfer_channel(&self) -> Result<crate::copy::XferChannel> {
-        let ch = self.open_session_channel().await?;
-        ch.request_subsystem(true, "sftp").await?;
-        crate::copy::XferChannel::new(RawSftpSession::new(ch.into_stream())).await
+        if self.browse.get().is_some_and(|fs| fs.is_scp()) {
+            return Ok(crate::copy::XferChannel::new_scp(crate::scp::Scp::new(
+                self.handle.clone(),
+            )));
+        }
+        match self.request_sftp().await {
+            Ok(ch) => crate::copy::XferChannel::new(RawSftpSession::new(ch.into_stream())).await,
+            Err(Error::NoSftp) => Ok(crate::copy::XferChannel::new_scp(crate::scp::Scp::new(
+                self.handle.clone(),
+            ))),
+            Err(error) => Err(error),
+        }
     }
 
+    async fn request_sftp(&self) -> Result<Channel<Msg>> {
+        tokio::time::timeout(Duration::from_secs(15), async {
+            let mut channel = self.open_session_channel().await?;
+            channel.request_subsystem(true, "sftp").await?;
+            loop {
+                match channel.wait().await {
+                    Some(ChannelMsg::Success) => return Ok(channel),
+                    Some(ChannelMsg::Failure) => {
+                        let _ = channel.close().await;
+                        return Err(Error::NoSftp);
+                    }
+                    Some(ChannelMsg::Close | ChannelMsg::Eof | ChannelMsg::ExitStatus { .. })
+                    | None => {
+                        return Err(Error::Other("The SFTP channel closed during setup".into()));
+                    }
+                    _ => {}
+                }
+            }
+        })
+        .await
+        .map_err(|_| Error::Timeout)?
+    }
     /// Working directory of the shell tagged with `cwd::TAB_ENV=<tag>`
     /// (Linux servers that accept `LC_*`). `None` if it can't be found.
     pub async fn probe_cwd(&self, tag: &str) -> Result<Option<String>> {
