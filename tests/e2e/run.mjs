@@ -377,6 +377,7 @@ try {
       await wd("POST", "/window", { handle: main });
       await waitConnected();
       await ctrlAltS();
+      await one(`${pane("remote")} .crumbs`);
       await goPath("remote", "/home/tester");
       await waitRows("remote", name, (names) => names.includes(name));
       await closeActiveTab();
