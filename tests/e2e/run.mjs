@@ -397,6 +397,7 @@ try {
   });
 
   await test("file operations: new folder, rename, upload, download, overwrite, delete", async () => {
+    const doneBefore = await queueCount("done");
     const up = mkdtempSync(join(tmpdir(), "sshx-up-"));
     const down = mkdtempSync(join(tmpdir(), "sshx-down-"));
     const payload = "sshx e2e " + "x".repeat(300000) + "\n";
@@ -424,13 +425,13 @@ try {
     await waitRows("local", "local file", (n) => n.includes("e2e-upload.txt"));
     await selectRow("local", "e2e-upload.txt");
     await key("local", "F5");
-    await waitTransfersDone(1);
+    await waitTransfersDone(doneBefore + 1);
     await waitRows("remote", "uploaded file", (n) => n.includes("e2e-upload.txt"));
 
     await goPath("local", down);
     await selectRow("remote", "e2e-upload.txt");
     await key("remote", "F5");
-    await waitTransfersDone(2);
+    await waitTransfersDone(doneBefore + 2);
     if (readFileSync(join(down, "e2e-upload.txt"), "utf8") !== payload) throw new Error("downloaded content differs");
 
     // Same download again: the file exists, so ask; overwrite.
@@ -439,7 +440,7 @@ try {
     await waitFor("conflict dialog", async () => /already exists/.test((await modalTitle()) ?? ""));
     await shot("6-conflict");
     await answerConflict("overwrite");
-    await waitTransfersDone(3);
+    await waitTransfersDone(doneBefore + 3);
     if (readFileSync(join(down, "e2e-upload.txt"), "utf8") !== payload) throw new Error("overwrite did not replace the file");
     await shot("7-transfers");
 
