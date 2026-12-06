@@ -15,6 +15,8 @@ import type {
   QueueProgress,
   QueueSettings,
   QueueSnapshot,
+  ForwardSpec,
+  TunnelView,
   Prompt,
   PromptAnswer,
   SecretStatus,
@@ -74,6 +76,11 @@ export interface Backend {
   /** Something in the queue changed: fetch a snapshot. */
   onQueueChanged(cb: () => void): () => void;
   onQueueProgress(cb: (p: QueueProgress) => void): () => void;
+  tunnelList(): Promise<TunnelView[]>;
+  /** Start a forward on a live connection; rejects with the reason (also kept in the list). */
+  tunnelStart(connId: string, name: string, spec: ForwardSpec, savedId: Uuid | null): Promise<TunnelView>;
+  tunnelStop(id: string): Promise<void>;
+  onTunnelsChanged(cb: () => void): () => void;
   /** Stop a long operation (delete, folder size, plan, transfer). */
   opCancel(opId: string): void;
 
@@ -163,6 +170,10 @@ async function tauriBackend(): Promise<Backend> {
     queueSettings: (settings) => fire("queue_settings", { settings }),
     onQueueChanged: (cb) => subscribe<null>("queue-changed", () => cb()),
     onQueueProgress: (cb) => subscribe<QueueProgress>("queue-progress", cb),
+    tunnelList: () => invoke("tunnel_list"),
+    tunnelStart: (connId, name, spec, savedId) => invoke("tunnel_start", { connId, name, spec, savedId }),
+    tunnelStop: (id) => invoke("tunnel_stop", { id }),
+    onTunnelsChanged: (cb) => subscribe<null>("tunnels-changed", () => cb()),
     opCancel: (opId) => fire("op_cancel", { opId }),
 
     onFileDrop: (cb) => {

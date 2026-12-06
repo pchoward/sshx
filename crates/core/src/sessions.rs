@@ -59,6 +59,30 @@ pub struct SessionConfig {
     pub proxy: Option<ProxySettings>,
     /// Reconnect by itself when the connection drops (not after `exit`).
     pub auto_reconnect: bool,
+    /// Port forwards saved with the session.
+    pub forwards: Vec<SavedForward>,
+}
+
+/// A port forward saved in a session; `auto_start` ones start on connect.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SavedForward {
+    pub id: Uuid,
+    pub name: String,
+    pub auto_start: bool,
+    #[serde(flatten)]
+    pub spec: crate::tunnel::ForwardSpec,
+}
+
+impl Default for SavedForward {
+    fn default() -> Self {
+        Self {
+            id: Uuid::new_v4(),
+            name: String::new(),
+            auto_start: true,
+            spec: Default::default(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
@@ -90,6 +114,7 @@ impl Default for SessionConfig {
             jump_session: None,
             proxy: None,
             auto_reconnect: true,
+            forwards: Vec::new(),
         }
     }
 }

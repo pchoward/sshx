@@ -20,6 +20,7 @@ pub mod secrets;
 pub mod sessions;
 pub mod shell;
 pub mod transfer;
+pub mod tunnel;
 
 pub use algorithms::AlgorithmProfile;
 pub use auth::{AgentSource, AuthMethod, KbdInteractiveRequest, NoPrompter, Prompter};

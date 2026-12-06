@@ -8,6 +8,7 @@ import type {
   Direction,
   Prompt,
   PromptAnswer,
+  SavedForward,
   SessionConfig,
   SessionTree,
   TabEvent,
@@ -122,6 +123,8 @@ interface AppStore {
   editSession(id: Uuid): void;
   newSessionDialog(parentId?: Uuid | null, partial?: Partial<SessionConfig>): void;
   saveEditing(session: SessionConfig): void;
+  /** Save a port forward in a session (from the Tunnels panel). */
+  addForward(sessionId: Uuid, f: SavedForward): void;
   closeEditor(): void;
 
   openSession(id: Uuid, kind?: TabKind): void;
@@ -326,6 +329,10 @@ export const useApp = create<AppStore>((set, get) => {
     },
 
     closeEditor: () => set({ editing: null }),
+
+    addForward(sessionId, f) {
+      persist(updateNode(get().tree.nodes, sessionId, (n) => (n.type === "session" ? { ...n, forwards: [...(n.forwards ?? []), f] } : n)));
+    },
 
     openSession(id, kind = "terminal") {
       const n = findNode(get().tree.nodes, id);

@@ -7,6 +7,7 @@ mod prompts;
 mod queue;
 mod state;
 mod tab;
+mod tunnels;
 
 use std::sync::Arc;
 
@@ -30,6 +31,7 @@ pub fn run() {
             std::fs::create_dir_all(&data_dir)?;
             let broker = Arc::new(prompts::PromptBroker::new(app.handle().clone()));
             let state = Arc::new(state::AppState::new(data_dir, broker));
+            state.tunnels.set_app(app.handle().clone());
             app.manage(queue::QueueManager::start(
                 app.handle().clone(),
                 state.clone(),
@@ -73,6 +75,9 @@ pub fn run() {
             queue::queue_answer,
             queue::queue_settings,
             files::op_cancel,
+            tunnels::tunnel_list,
+            tunnels::tunnel_start,
+            tunnels::tunnel_stop,
         ])
         .run(tauri::generate_context!())
         .expect("error while running sshx");

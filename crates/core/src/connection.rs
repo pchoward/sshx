@@ -63,10 +63,28 @@ pub struct ClientHandler {
     verifier: Arc<dyn HostKeyVerifier>,
     rejected: Arc<AtomicBool>,
     host_key: Arc<std::sync::Mutex<Option<HostKeyInfo>>>,
+    remote_forwards: crate::tunnel::RemoteForwards,
 }
 
 impl client::Handler for ClientHandler {
     type Error = russh::Error;
+
+    async fn server_channel_open_forwarded_tcpip(
+        &mut self,
+        channel: Channel<Msg>,
+        _connected_address: &str,
+        connected_port: u32,
+        _originator_address: &str,
+        _originator_port: u32,
+        reply: client::ChannelOpenHandle,
+        _session: &mut client::Session,
+    ) -> Result<(), Self::Error> {
+        // Only ports we asked for; anything else is refused (reply dropped).
+        if crate::tunnel::serve_remote(&self.remote_forwards, connected_port, channel) {
+            reply.accept().await;
+        }
+        Ok(())
+    }
 
     async fn check_server_key(
         &mut self,
@@ -97,6 +115,7 @@ pub struct Connection {
     options: ConnectOptions,
     /// The jump host this connection runs through (kept open while we are).
     via: Option<Arc<Connection>>,
+    remote_forwards: crate::tunnel::RemoteForwards,
 }
 
 #[derive(Debug, Clone)]
@@ -197,12 +216,14 @@ impl Connection {
         let (stream, server_kexinit) = KexinitTap::new(stream);
         let rejected = Arc::new(AtomicBool::new(false));
         let host_key = Arc::new(std::sync::Mutex::new(None));
+        let remote_forwards = crate::tunnel::RemoteForwards::default();
         let handler = ClientHandler {
             host: options.host.clone(),
             port: options.port,
             verifier,
             rejected: rejected.clone(),
             host_key: host_key.clone(),
+            remote_forwards: remote_forwards.clone(),
         };
         let mut handle = tokio::time::timeout(
             options.connect_timeout,
@@ -245,7 +266,16 @@ impl Connection {
             negotiated,
             options,
             via: None,
+            remote_forwards,
         })
+    }
+
+    pub(crate) fn handle(&self) -> &Handle<ClientHandler> {
+        &self.handle
+    }
+
+    pub(crate) fn remote_forwards(&self) -> crate::tunnel::RemoteForwards {
+        self.remote_forwards.clone()
     }
 
     /// The jump host this connection goes through, if any.

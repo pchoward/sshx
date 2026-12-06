@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { backend } from "../api/backend";
 import type { Prompt, SessionConfig, TreeNode, Uuid } from "../api/types";
 import { useApp } from "../store/app";
+import { SessionForwards } from "./TunnelsPanel";
 
 export function Modal({
   title,
@@ -192,7 +193,7 @@ export function ConfirmDialog() {
 
 // ---------------------------------------------------------------- session editor
 
-type Section = "general" | "auth" | "terminal" | "logging" | "advanced";
+type Section = "general" | "auth" | "terminal" | "logging" | "forwards" | "advanced";
 
 export function SessionEditor() {
   const editing = useApp((s) => s.editing);
@@ -247,6 +248,7 @@ export function SessionEditor() {
     ["auth", "Authentication"],
     ["terminal", "Terminal"],
     ["logging", "Logging"],
+    ["forwards", "Port forwarding"],
     ["advanced", "Advanced"],
   ];
 
@@ -270,6 +272,7 @@ export function SessionEditor() {
           ))}
         </nav>
         <div className="editor-body">
+          {section === "forwards" && <SessionForwards forwards={s.forwards ?? []} onChange={(forwards) => up({ forwards })} />}
           {section === "general" && (
             <>
               <Field label="Name"><input value={s.name} placeholder={s.host || "web01"} onChange={(e) => up({ name: e.target.value })} /></Field>

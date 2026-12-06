@@ -3,6 +3,7 @@
 // Usage: tests/e2e/run.sh (sets up Xvfb, D-Bus, an unlocked keyring and the driver).
 
 import { createHmac } from "node:crypto";
+import net from "node:net";
 import { mkdtempSync, readFileSync, readdirSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -26,6 +27,10 @@ writeFileSync(
         session(3, "legacy", { port: 2222, legacyAlgorithms: true, auth: { agent: false, password: true, keyboardInteractive: false } }),
         session(4, "changed", { auth: { agent: false, password: true, keyboardInteractive: false } }),
         // Reaches the server's own sshd (127.0.0.1:22 inside the container) through kc-save.
+        session(6, "tunnel", {
+          auth: { agent: false, password: true, keyboardInteractive: false },
+          forwards: [{ id: sid(7), name: "ssh-inside", autoStart: true, kind: "local", bindHost: "127.0.0.1", bindPort: 25432, targetHost: "127.0.0.1", targetPort: 22 }],
+        }),
         session(5, "via-jump", { host: "127.0.0.1", port: 22, jumpSession: sid(1), auth: { agent: false, password: true, keyboardInteractive: false } }),
       ] },
     ],
@@ -484,6 +489,39 @@ try {
     await shot("9-jump");
     await js(`document.querySelectorAll('.tab-close').forEach(b=>b.click())`);
     await sleep(500);
+  });
+
+  await test("tunnels: saved forward starts on connect, carries traffic, port-in-use error, stop", async () => {
+    const banner = () =>
+      new Promise((resolve, reject) => {
+        const sock = net.connect(25432, "127.0.0.1");
+        sock.setTimeout(8000, () => reject(new Error("no banner")));
+        sock.once("data", (d) => (resolve(d.toString()), sock.destroy()));
+        sock.once("error", reject);
+      });
+    await openSession("tunnel");
+    await answerPassword("testpass");
+    await waitConnected();
+    await js(`document.querySelector('[data-testid=queue-tab-tunnels]').click()`);
+    await waitFor("running tunnel row", async () => /ssh-inside[\s\S]*127\.0\.0\.1:25432/.test((await textOf("[data-testid=tunnels]")) ?? ""));
+    if (!/^SSH-2\.0-/.test(await banner())) throw new Error("no SSH banner through the tunnel");
+    await waitFor("traffic counted", async () => /1 total/.test((await textOf("[data-testid=tunnel-row]")) ?? ""));
+
+    // The same port again from the Add dialog: plain-language error.
+    await js(`document.querySelector('[data-testid=add-tunnel]').click()`);
+    await type(await one("[aria-label='Listen port']"), "25432");
+    await type(await one("[aria-label='Target port']"), "22");
+    await clickText(".modal button", "Start");
+    await waitFor("in-use error", async () => /already in use/.test((await textOf(".modal")) ?? ""));
+    await shot("10-tunnels");
+    await clickText(".modal button", "Cancel");
+
+    // Stop: the port is closed.
+    await js(`[...document.querySelectorAll('[data-testid=tunnel-row]')].find(r=>/ssh-inside/.test(r.innerText)).querySelector('.qactions button:last-child').click()`);
+    await waitFor("port closed", async () => banner().then(() => false, () => true));
+    await js(`document.querySelectorAll('[data-testid=tunnel-row] .qactions button').forEach(b=>b.click())`);
+    await js(`document.querySelector('[data-testid=queue-tab-queued]').click()`);
+    await closeActiveTab();
   });
 } finally {
   await wd("DELETE", "", undefined).catch(() => {});

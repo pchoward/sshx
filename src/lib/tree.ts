@@ -21,6 +21,7 @@ export function newSession(partial: Partial<SessionConfig> = {}): SessionConfig 
     jumpSession: null,
     proxy: null,
     autoReconnect: true,
+    forwards: [],
     terminal: {
       fontFamily: "Cascadia Mono, Consolas, Menlo, DejaVu Sans Mono, monospace",
       fontSize: 14,

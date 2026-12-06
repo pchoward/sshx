@@ -5,7 +5,14 @@
 - **Jump hosts (ProxyJump):** a session can reach its server through another saved session, which can itself use a jump host (chains up to 8; loops are refused). Every hop checks its own host key and logs in with its own saved settings and keychain secrets. The status bar shows the route (e.g. "via bastion").
 - **SOCKS5 and HTTP CONNECT proxies** with optional user name and password (the password is kept in the keychain). The proxy is used for the first hop.
 - **Auto-reconnect** when a connection drops (not after `exit`): retries after 2, 4, 8, 16, then every 30 s, up to 10 times, with a countdown and Reconnect now / Stop / Close tab. It stops at once on errors another try can't fix (wrong password, changed host key). The terminal returns to the shell's last folder and the file browser to its last folder. On by default; per session in the session editor.
-- Tests: proxy protocol unit tests, integration tests (two-hop jump chain with per-hop host key checks and SFTP through it, unreachable jump target, SOCKS5 and HTTP proxies with passwords against microsocks and tinyproxy in the test container), reconnect store tests, and E2E tests for reconnect after a killed connection and for a jump host session.
+### Tunnels
+- **Port forwarding**: local (`-L`), remote (`-R`) and dynamic (`-D`, a SOCKS5 proxy on this computer). A **Tunnels** tab in the bottom dock lists running tunnels with open/total connections and traffic, plus Stop, "Copy address" for SOCKS, and **Add tunnel…** for any open connection.
+- Forwards can be saved in a session (session editor → Port forwarding, or "Save in the session" in Add tunnel) and start each time it connects, including after an auto-reconnect. Saved forwards that aren't running can be started from the panel.
+- Plain-language errors: port already in use, ports below 1024, the server refusing to listen, the target refusing connections (counted per tunnel; the tunnel keeps running).
+- Tests: integration tests for all three kinds against the test server (banner through a local forward, SOCKS5 through a dynamic forward, a remote forward back to an echo server on this computer, port-in-use and refused targets), Vitest for the forward checks, and an E2E test (saved forward starts on connect and carries traffic, port-in-use error, Stop closes the port).
+
+### Tests (connections)
+- Proxy protocol unit tests, integration tests (two-hop jump chain with per-hop host key checks and SFTP through it, unreachable jump target, SOCKS5 and HTTP proxies with passwords against microsocks and tinyproxy in the test container), reconnect store tests, and E2E tests for reconnect after a killed connection and for a jump host session.
 
 ## Phase 4 – Transfer queue (2026-12-06)
 - One transfer queue for the whole app, docked at the bottom like FileZilla: **Queued | Failed | Successful | Log**. One row per file with progress, speed and time left; a summary line with files and bytes left, total speed and ETA.

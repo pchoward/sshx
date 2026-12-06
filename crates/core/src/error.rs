@@ -4,6 +4,9 @@ use std::fmt;
 /// the technical detail stays available through `source()` / `Debug`.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    /// Port forwarding; the message is plain language.
+    #[error("{0}")]
+    Tunnel(String),
     #[error("Could not connect through the proxy: {0}")]
     Proxy(String),
     #[error("Could not reach {host}:{port} through the jump host {jump}")]

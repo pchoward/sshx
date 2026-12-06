@@ -105,3 +105,11 @@
 - No automatic retry for authentication errors, host key problems or proxy login failures.
 - Windows drag-out of files from the app to Explorer stays a nice-to-have for Phase 7 (see D9).
 
+## D14 – Tunnels (Phase 5)
+
+- A tunnel belongs to a **connection**: it stops when the connection's last tab closes (a tunnel doesn't keep a connection open by itself). Forwards saved in a session restart whenever it connects, so they come back after an auto-reconnect; tunnels added ad hoc in the panel don't (tick "Save in the session" for that). **Review:** if you want tunnels that keep a connection open with no tab, that's a small change (a tunnel would hold a connection lease).
+- Listening defaults to 127.0.0.1 (this computer only). Listening on 0.0.0.0 is allowed but you must type it.
+- The SOCKS proxy for dynamic forwards accepts SOCKS5 without authentication, CONNECT only (no SOCKS4, no UDP). Host names are resolved by the server, as with `ssh -D`.
+- Remote forwards need an explicit port (asking the server for "any port" works in SSH but you couldn't tell which one you got). Whether others can reach it depends on the server's `GatewayPorts`.
+- A forwarded connection that fails (target refused) is counted and its reason shown; the tunnel keeps listening.
+

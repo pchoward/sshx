@@ -45,6 +45,7 @@ export interface SessionConfig {
   /** SOCKS5 / HTTP proxy for this server or its first jump host. */
   proxy: ProxySettings | null;
   autoReconnect: boolean;
+  forwards: SavedForward[];
 }
 
 export interface ProxySettings {
@@ -278,4 +279,39 @@ export interface QueueProgress {
 export interface CmdError {
   message: string;
   detail: string;
+}
+
+// ---- port forwarding ----
+export type ForwardKind = "local" | "remote" | "dynamic";
+export interface ForwardSpec {
+  kind: ForwardKind;
+  bindHost: string;
+  bindPort: number;
+  targetHost: string;
+  targetPort: number;
+}
+/** A forward saved in a session (flattened spec). */
+export interface SavedForward extends ForwardSpec {
+  id: Uuid;
+  name: string;
+  autoStart: boolean;
+}
+export interface TunnelView {
+  id: string;
+  connId: string;
+  server: string;
+  sessionId: Uuid | null;
+  savedId: Uuid | null;
+  name: string;
+  spec: ForwardSpec;
+  description: string;
+  boundPort: number;
+  running: boolean;
+  error: string | null;
+  active: number;
+  total: number;
+  failed: number;
+  sent: number;
+  received: number;
+  lastError: string | null;
 }

@@ -3,6 +3,9 @@
 
 import type { Backend } from "./backend";
 import type {
+  ForwardSpec,
+  TunnelView,
+  Uuid,
   ConflictChoice,
   FileEntry,
   Prompt,
@@ -350,6 +353,9 @@ export function mockBackend(): Backend {
         autoReconnect: s?.autoReconnect ?? true,
       });
       emit({ type: "state", state: "connected" });
+      connLabels.set(req.connId ?? "mock-" + req.tabId, `${user}@${host}`);
+      for (const f of s?.forwards ?? [])
+        if (f.autoStart && !req.connId) mockTunnelStart("mock-" + req.tabId, f.name, f, f.id, `${user}@${host}`).catch(() => {});
       // "flaky*" hosts drop after a few seconds, to try auto-reconnect.
       if (host.startsWith("flaky")) setTimeout(() => emit({ type: "state", state: "lost" }), 4000);
       if (req.kind === "sftp") return;
@@ -541,5 +547,64 @@ export function mockBackend(): Backend {
     },
     opCancel: (opId) => stops.add(opId),
     onFileDrop: () => () => {},
+    tunnelList: async () => tunnels.map((t) => ({ ...t })),
+    tunnelStart: (connId, name, spec, savedId) => mockTunnelStart(connId, name, spec, savedId),
+    tunnelStop: async (id) => {
+      tunnels = tunnels.filter((t) => t.id !== id);
+      tChanged();
+    },
+    onTunnelsChanged: (cb) => {
+      tunnelCbs.add(cb);
+      return () => tunnelCbs.delete(cb);
+    },
   };
 }
+
+// ---- mock tunnels: ports below 1024 on this computer fail like a real bind would ----
+let tunnels: TunnelView[] = [];
+let tunnelSeq = 0;
+const connLabels = new Map<string, string>();
+const tunnelCbs = new Set<() => void>();
+const tChanged = () => tunnelCbs.forEach((cb) => cb());
+const describe = (s: ForwardSpec) =>
+  s.kind === "local"
+    ? `L ${s.bindHost}:${s.bindPort} → ${s.targetHost}:${s.targetPort}`
+    : s.kind === "remote"
+      ? `R ${s.bindHost}:${s.bindPort} (server) → ${s.targetHost}:${s.targetPort}`
+      : `D ${s.bindHost}:${s.bindPort} (SOCKS5)`;
+async function mockTunnelStart(connId: string, name: string, spec: ForwardSpec, savedId: Uuid | null, server = connLabels.get(connId) ?? connId) {
+  const bad = spec.kind !== "remote" && spec.bindPort > 0 && spec.bindPort < 1024;
+  const t: TunnelView = {
+    id: "t" + ++tunnelSeq,
+    connId,
+    server,
+    sessionId: null,
+    savedId,
+    name,
+    spec,
+    description: describe(spec),
+    boundPort: spec.bindPort || 40000 + tunnelSeq,
+    running: !bad,
+    error: bad ? `Not allowed to listen on ${spec.bindHost}:${spec.bindPort} (ports below 1024 need admin rights)` : null,
+    active: 0,
+    total: 0,
+    failed: 0,
+    sent: 0,
+    received: 0,
+    lastError: null,
+  };
+  tunnels = [...tunnels.filter((x) => !(x.error && x.savedId && x.savedId === savedId && x.connId === connId)), t];
+  tChanged();
+  if (bad) throw { message: t.error, detail: "" };
+  return t;
+}
+// Some traffic on running tunnels, so the panel has numbers to show.
+setInterval(() => {
+  for (const t of tunnels)
+    if (t.running && Math.random() < 0.5) {
+      t.total += Math.random() < 0.2 ? 1 : 0;
+      t.active = Math.min(3, Math.max(0, t.active + (Math.random() < 0.5 ? 1 : -1)));
+      t.sent += Math.floor(Math.random() * 4000);
+      t.received += Math.floor(Math.random() * 40000);
+    }
+}, 1000);

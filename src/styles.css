@@ -285,3 +285,25 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
 .choices { display: flex; flex-direction: column; gap: 2px; }
 .choices .check { margin: 0; gap: 6px; }
 .choices .check .muted { margin-left: 4px; }
+
+/* ---- tunnels ---- */
+.trow { display: grid; grid-template-columns: 14px minmax(90px, 1fr) minmax(200px, 3fr) minmax(110px, 1fr) minmax(180px, 2fr) 150px; gap: 10px; align-items: center; padding: 2px 8px; }
+.trow .qactions { text-align: right; }
+.trow:nth-child(even) { background: var(--bg); }
+.trow > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tdot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+.trow.running .tdot { background: var(--ok); }
+.trow.failed .tdot { background: var(--danger); }
+.trow.idle .tname, .trow.idle .tdesc { color: var(--muted); }
+.tdesc { font-family: var(--mono, monospace); font-size: 12px; }
+.tstats { font-variant-numeric: tabular-nums; }
+.tdanger { color: var(--danger); }
+.fwd-editor { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; }
+.fwd-line { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.fwd-host { width: 130px; }
+.fwd-port { width: 64px; }
+.fwd-name { flex: 1; min-width: 120px; }
+.fwd-label { color: var(--muted); font-size: 12px; }
+.fwd-list { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
+.fwd-item { border: 1px solid var(--border); border-radius: 6px; padding: 4px 10px 6px; align-self: stretch; }
+.fwd-item .fwd-editor { margin: 4px 0; }

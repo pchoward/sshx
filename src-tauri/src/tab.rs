@@ -353,7 +353,9 @@ async fn establish(
         auto_reconnect: cfg.auto_reconnect,
     };
     send(ch, TabEvent::Connected(info.clone()));
-    Some((Lease::register(state, conn, info), cfg))
+    let lease = Lease::register(state, conn, info);
+    crate::tunnels::Tunnels::autostart(state, &lease, &cfg);
+    Some((lease, cfg))
 }
 
 /// File browser tab: opens the browse channel, then just holds the lease
