@@ -1,0 +1,29 @@
+[package]
+name = "sshx-app"
+description = "sshx desktop app (Tauri shell)"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[lib]
+name = "sshx_app_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+sshx-core = { path = "../crates/core" }
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio.workspace = true
+async-trait.workspace = true
+secrecy.workspace = true
+tracing.workspace = true
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+base64 = "0.22"
+uuid = { version = "1", features = ["v4", "serde"] }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+

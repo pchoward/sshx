@@ -17,6 +17,7 @@ use crate::algorithms::AlgorithmProfile;
 use crate::auth::{self, AuthMethod, Prompter};
 use crate::error::{Error, Result};
 use crate::hostkey::{HostKeyDecision, HostKeyInfo, HostKeyVerifier};
+use crate::negotiated::{KexinitTap, Negotiated, negotiate};
 use crate::shell::{PtyOptions, Shell};
 
 #[derive(Debug, Clone)]
@@ -80,6 +81,7 @@ pub struct Connection {
     handle: Handle<ClientHandler>,
     sftp: OnceCell<Arc<SftpSession>>,
     host_key: HostKeyInfo,
+    negotiated: Option<Negotiated>,
     options: ConnectOptions,
 }
 
@@ -115,6 +117,7 @@ impl Connection {
             source,
         })?;
 
+        let (stream, server_kexinit) = KexinitTap::new(stream);
         let rejected = Arc::new(AtomicBool::new(false));
         let host_key = Arc::new(std::sync::Mutex::new(None));
         let handler = ClientHandler {
@@ -126,7 +129,7 @@ impl Connection {
         };
         let mut handle = tokio::time::timeout(
             options.connect_timeout,
-            client::connect_stream(config, stream, handler),
+            client::connect_stream(config.clone(), stream, handler),
         )
         .await
         .map_err(|_| Error::Timeout)?
@@ -138,23 +141,42 @@ impl Connection {
             }
         })?;
 
-        auth::authenticate(&mut handle, &options.username, &options.auth, &prompter).await?;
+        auth::authenticate(
+            &mut handle,
+            &options.username,
+            &options.host,
+            &options.auth,
+            &prompter,
+        )
+        .await?;
 
         let host_key = host_key
             .lock()
             .unwrap()
             .clone()
             .ok_or_else(|| Error::Other("no host key was verified".into()))?;
+        let negotiated = server_kexinit
+            .lock()
+            .unwrap()
+            .as_ref()
+            .and_then(|k| negotiate(&config.preferred, k));
         Ok(Self {
             handle,
             sftp: OnceCell::new(),
             host_key,
+            negotiated,
             options,
         })
     }
 
     pub fn host_key(&self) -> &HostKeyInfo {
         &self.host_key
+    }
+
+    /// Algorithms of the initial key exchange (`None` if the server's
+    /// KEXINIT couldn't be read). Rekeying reuses the same lists.
+    pub fn negotiated(&self) -> Option<&Negotiated> {
+        self.negotiated.as_ref()
     }
 
     pub fn options(&self) -> &ConnectOptions {

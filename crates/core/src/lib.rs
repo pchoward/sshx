@@ -6,6 +6,11 @@ pub mod auth;
 pub mod connection;
 pub mod error;
 pub mod hostkey;
+pub mod known_hosts;
+pub mod logger;
+pub mod negotiated;
+pub mod secrets;
+pub mod sessions;
 pub mod shell;
 
 pub use algorithms::AlgorithmProfile;
@@ -13,4 +18,6 @@ pub use auth::{AgentSource, AuthMethod, KbdInteractiveRequest, NoPrompter, Promp
 pub use connection::{ConnectOptions, Connection, ExecOutput};
 pub use error::{Error, Result};
 pub use hostkey::{HostKeyDecision, HostKeyInfo, HostKeyVerifier, PinnedFingerprints};
+pub use known_hosts::{HostKeyUi, KnownHostStatus, KnownHosts, KnownHostsVerifier};
+pub use negotiated::Negotiated;
 pub use shell::{PtyOptions, Shell, ShellEvent};
