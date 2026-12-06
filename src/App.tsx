@@ -26,6 +26,8 @@ export function App() {
   const tabs = useApp((s) => s.tabs);
   const activeId = useApp((s) => s.activeTabId);
   const split = useApp((s) => s.split);
+  const detached = useApp((s) => s.detached);
+  const editorReloads = useApp((s) => s.editorReloads);
   const prompts = useApp((s) => s.prompts);
   const collapsed = useApp((s) => s.sidebarCollapsed);
   const buttonBar = useApp((s) => s.buttonBar);
@@ -56,18 +58,20 @@ export function App() {
         const t = s.tabs.find((x) => x.id === s.activeTabId);
         if (t?.kind === "terminal") s.openLinkedSftp(t.id);
         else if (t?.linkedTo) s.activateTab(t.linkedTo);
-      } else if (e.ctrlKey && e.code === "Tab" && s.tabs.length > 1) {
+      } else if (e.ctrlKey && e.code === "Tab") {
+        const tabs = s.tabs.filter((tab) => !s.detached.has(tab.id));
+        if (tabs.length < 2) return;
         e.preventDefault();
-        const i = s.tabs.findIndex((t) => t.id === s.activeTabId);
-        const n = (i + (e.shiftKey ? -1 : 1) + s.tabs.length) % s.tabs.length;
-        s.activateTab(s.tabs[n].id);
+        const i = tabs.findIndex((t) => t.id === s.activeTabId);
+        const n = (i + (e.shiftKey ? -1 : 1) + tabs.length) % tabs.length;
+        s.activateTab(tabs[n].id);
       }
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, []);
 
-  const prompt = prompts[0];
+  const prompt = prompts[0] && !detached.has(prompts[0].tabId) ? prompts[0] : null;
   const splitPercent = (split?.ratio ?? 0.5) * 100;
   const sideBySide = split?.direction === "sideBySide";
   const resize = (event: PointerEvent<HTMLDivElement>) => {
@@ -87,7 +91,7 @@ export function App() {
           <TabBar />
           {buttonBar && <ButtonBar />}
           <div className="panes">
-            {tabs.length === 0 && (
+            {tabs.every((tab) => detached.has(tab.id)) && (
               <div className="empty">
                 <h2>sshx</h2>
                 <p>Double-click a saved session, or use Quick connect above.</p>
@@ -98,7 +102,7 @@ export function App() {
               const active = t.id === activeId;
               const first = t.id === split?.first;
               const second = t.id === split?.second;
-              const visible = split ? first || second : active;
+              const visible = !detached.has(t.id) && (split ? first || second : active);
               const style: CSSProperties = { display: visible ? "flex" : "none" };
               if (split && visible) {
                 const edge = `calc(${splitPercent}% + 3px)`;
@@ -110,7 +114,7 @@ export function App() {
               const focus = () => { if (visible && !active) useApp.getState().activateTab(t.id); };
               return <div key={t.id} className="pane" style={style} onPointerDownCapture={focus} onFocusCapture={focus}>
                 {t.kind === "editor" ? (
-                  <EditorView tab={t} active={active} dark={dark} />
+                  <EditorView key={editorReloads[t.id] ?? 0} tab={t} active={active} dark={dark} />
                 ) : t.kind === "sftp" ? (
                   <SftpView tab={t} active={visible} />
                 ) : (

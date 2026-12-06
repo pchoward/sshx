@@ -6,6 +6,8 @@ import { parseTarget } from "../lib/tree";
 import { beginPointerDrag, consumeDragClick, useDrag } from "../lib/drag";
 import { IconBroadcast, IconButtons, IconFiles, IconPlay, IconRecord, IconRefresh, IconSearch, IconSidebar, IconStop, IconTheme } from "./Icons";
 import { AppearanceDialog } from "./AppearanceDialog";
+import { isTauri } from "../api/backend";
+import { detachTabWindow } from "../lib/tabWindows";
 
 export function Toolbar() {
   const [host, setHost] = useState("");
@@ -109,7 +111,9 @@ const stateLabel: Record<Tab["state"], string> = {
 };
 
 export function TabBar() {
-  const tabs = useApp((s) => s.tabs);
+  const allTabs = useApp((s) => s.tabs);
+  const detached = useApp((s) => s.detached);
+  const tabs = allTabs.filter((tab) => !detached.has(tab.id));
   const activeId = useApp((s) => s.activeTabId);
   const split = useApp((s) => s.split);
   const [paneMenu, setPaneMenu] = useState<{ id: string; x: number; y: number } | null>(null);
@@ -131,9 +135,14 @@ export function TabBar() {
         const k = t ? `tab|${t.id}|${t.after ? "after" : "before"}` : null;
         if (useDrag.getState().over !== k) useDrag.setState({ over: k });
       },
-      onDrop: (x, _y, el) => {
+      onDrop: (x, y, el) => {
         const t = target(el, x);
-        if (!t || t.id === id) return;
+        if (!t) {
+          const bar = document.querySelector(".tabbar")?.getBoundingClientRect();
+          if (bar && (y > bar.bottom + 35 || y < bar.top - 35)) void detachTabWindow(id);
+          return;
+        }
+        if (t.id === id) return;
         const next = useApp.getState().tabs.slice();
         const from = next.findIndex((x) => x.id === id);
         const [m] = next.splice(from, 1);
@@ -202,6 +211,10 @@ export function TabBar() {
             }}
           >{direction === "sideBySide" ? "Split side by side" : "Split top and bottom"}</button>)}
           {split && <button onClick={() => { a.closeSplit(); setPaneMenu(null); }}>Close split</button>}
+          {isTauri && <button onClick={() => {
+            void detachTabWindow(paneMenu.id);
+            setPaneMenu(null);
+          }}>Move to new window</button>}
         </div>
       </>}
     </div>

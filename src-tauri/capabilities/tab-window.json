@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "tab-window",
+  "description": "Detached tab windows can present a shared session and close themselves",
+  "windows": ["session-tab-*"],
+  "permissions": ["core:default", "core:window:allow-close", "core:window:allow-destroy", "dialog:allow-open", "dialog:allow-save"]
+}

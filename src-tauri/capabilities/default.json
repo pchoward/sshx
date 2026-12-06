@@ -3,5 +3,5 @@
   "identifier": "default",
   "description": "Main window: core events + file dialog only",
   "windows": ["main"],
-  "permissions": ["core:default", "dialog:allow-open", "dialog:allow-save"]
+  "permissions": ["core:default", "core:webview:allow-create-webview-window", "core:window:allow-set-focus", "dialog:allow-open", "dialog:allow-save"]
 }
