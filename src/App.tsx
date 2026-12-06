@@ -6,6 +6,7 @@ import { TerminalView } from "./components/TerminalView";
 import { SftpView } from "./components/SftpView";
 import { ConfirmDialog, PromptDialog, SessionEditor } from "./components/Dialogs";
 import { QueuePanel } from "./components/QueuePanel";
+import { ButtonBar } from "./components/ButtonBar";
 import { useDrag } from "./lib/drag";
 
 function useDark() {
@@ -25,6 +26,7 @@ export function App() {
   const activeId = useApp((s) => s.activeTabId);
   const prompts = useApp((s) => s.prompts);
   const collapsed = useApp((s) => s.sidebarCollapsed);
+  const buttonBar = useApp((s) => s.buttonBar);
   const error = useApp((s) => s.error);
   const dark = useDark();
 
@@ -72,6 +74,7 @@ export function App() {
         {!collapsed && <SessionTree />}
         <div className="workspace">
           <TabBar />
+          {buttonBar && <ButtonBar />}
           <div className="panes">
             {tabs.length === 0 && (
               <div className="empty">

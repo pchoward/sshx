@@ -159,6 +159,7 @@ mod tests {
             .save(&SessionTree {
                 version: 1,
                 nodes: vec![Node::Session(s)],
+                ..Default::default()
             })
             .unwrap();
 

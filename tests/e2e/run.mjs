@@ -523,6 +523,32 @@ try {
     await js(`document.querySelector('[data-testid=queue-tab-queued]').click()`);
     await closeActiveTab();
   });
+
+  await test("button bar snippet sent to all terminals", async () => {
+    const stamp = Date.now().toString(36);
+    await openSession("kc-save");
+    await waitConnected();
+    await openSession("kc-save");
+    await waitConnected();
+    await sleep(500);
+    if (!(await js(`return !!document.querySelector('[data-testid=buttonbar]')`))) await js(`document.querySelector('[data-testid=toggle-buttonbar]').click()`);
+    await js(`document.querySelector('[data-testid=add-snippet]').click()`);
+    await type(await one(".modal input[placeholder='e.g. Disk usage']"), "mark");
+    await type(await one(".modal textarea"), `touch /tmp/e2e-bc-${stamp}-$$`);
+    await clickText(".modal button", "Save");
+    await js(`document.querySelector('[data-testid=toggle-broadcast]').click()`);
+    await one("[data-testid=broadcast-banner]");
+    await clickText(".buttonbar .snippet", "mark");
+    await sleep(800);
+    await shot("11-broadcast");
+    await js(`document.querySelector('[data-testid=toggle-broadcast]').click()`);
+    await ctrlAltS();
+    await waitFor("file browser", async () => !!(await panePath("remote")));
+    await goPath("remote", "/tmp");
+    await waitRows("remote", "one file per terminal", (n) => n.filter((x) => x.startsWith(`e2e-bc-${stamp}-`)).length === 2);
+    await js(`document.querySelectorAll('.tab-close').forEach(b=>b.click())`);
+    await sleep(500);
+  });
 } finally {
   await wd("DELETE", "", undefined).catch(() => {});
 }

@@ -61,6 +61,32 @@ pub struct SessionConfig {
     pub auto_reconnect: bool,
     /// Port forwards saved with the session.
     pub forwards: Vec<SavedForward>,
+    /// Button bar entries shown only for this session.
+    pub snippets: Vec<Snippet>,
+}
+
+/// A button-bar entry: text typed into the terminal.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Snippet {
+    pub id: Uuid,
+    pub name: String,
+    /// Sent as typed; line breaks are sent as Enter.
+    pub text: String,
+    /// Press Enter after the text.
+    pub enter: bool,
+}
+
+/// Colour terminal text matching a regular expression (display only).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct HighlightRule {
+    pub id: Uuid,
+    pub pattern: String,
+    /// CSS colour, e.g. `#e5534b`.
+    pub color: String,
+    pub case_sensitive: bool,
+    pub enabled: bool,
 }
 
 /// A port forward saved in a session; `auto_start` ones start on connect.
@@ -115,6 +141,7 @@ impl Default for SessionConfig {
             proxy: None,
             auto_reconnect: true,
             forwards: Vec::new(),
+            snippets: Vec::new(),
         }
     }
 }
@@ -213,6 +240,12 @@ impl Default for LogSettings {
 pub struct SessionTree {
     pub version: u32,
     pub nodes: Vec<Node>,
+    /// Button bar entries shown for every session.
+    #[serde(default)]
+    pub snippets: Vec<Snippet>,
+    /// Highlighting rules for all terminals; `None` = the built-in defaults.
+    #[serde(default)]
+    pub highlights: Option<Vec<HighlightRule>>,
 }
 
 impl SessionTree {
@@ -295,6 +328,7 @@ impl SessionStore {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(SessionTree {
                 version: 1,
                 nodes: Vec::new(),
+                ..Default::default()
             }),
             Err(e) => Err(e),
         }
@@ -331,6 +365,7 @@ mod tests {
                 expanded: true,
                 children: vec![Node::Session(s)],
             })],
+            ..Default::default()
         }
     }
 
@@ -370,6 +405,7 @@ mod tests {
                 Node::Session(b.clone()),
                 Node::Session(c.clone()),
             ],
+            ..Default::default()
         };
         let t = tree(&a, &b, &c);
         let names: Vec<_> = t.route(&c).unwrap().into_iter().map(|s| s.name).collect();

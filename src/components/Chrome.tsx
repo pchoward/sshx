@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { MAX_RETRIES, useApp, type Tab } from "../store/app";
 import { parseTarget } from "../lib/tree";
 import { beginPointerDrag, consumeDragClick, useDrag } from "../lib/drag";
-import { IconFiles, IconPlay, IconRecord, IconRefresh, IconSearch, IconSidebar, IconStop, IconTheme } from "./Icons";
+import { IconBroadcast, IconButtons, IconFiles, IconPlay, IconRecord, IconRefresh, IconSearch, IconSidebar, IconStop, IconTheme } from "./Icons";
 
 export function Toolbar() {
   const [host, setHost] = useState("");
@@ -13,6 +13,8 @@ export function Toolbar() {
   const a = useApp.getState();
   const active = useApp((s) => s.tabs.find((t) => t.id === s.activeTabId));
   const theme = useApp((s) => s.theme);
+  const buttonBar = useApp((s) => s.buttonBar);
+  const broadcast = useApp((s) => s.broadcast);
 
   const go = () => {
     const t = parseTarget(host, user, Number(port) || 22);
@@ -63,6 +65,24 @@ export function Toolbar() {
         onClick={() => active && a.toggleLog(active.id)}
       >
         <IconRecord on={!!active?.logPath} />
+      </button>
+      <button
+        className={`icon${buttonBar ? " on" : ""}`}
+        title={buttonBar ? "Hide the button bar" : "Show the button bar (snippets)"}
+        aria-pressed={buttonBar}
+        data-testid="toggle-buttonbar"
+        onClick={() => a.toggleButtonBar()}
+      >
+        <IconButtons />
+      </button>
+      <button
+        className={`icon${broadcast ? " on danger" : ""}`}
+        title={broadcast ? "Stop sending to all terminals" : "Send typing to all connected terminals"}
+        aria-pressed={broadcast}
+        data-testid="toggle-broadcast"
+        onClick={() => a.setBroadcast(!broadcast)}
+      >
+        <IconBroadcast />
       </button>
       <button className="icon" title="Find in scrollback (Ctrl+Shift+F)" disabled={!active || active.kind !== "terminal"} onClick={() => a.setFindOpen(true)}><IconSearch /></button>
       <button

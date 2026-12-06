@@ -47,4 +47,6 @@ export const IconFiles = () => (<svg {...p}><path d="M1.5 3h4.5l1.5 1.5h7v8.5h-1
 export const IconUpload = () => (<svg {...p}><path d="M8 11V3M4.5 6.5L8 3l3.5 3.5M2.5 13.5h11" /></svg>);
 export const IconDownload = () => (<svg {...p}><path d="M8 3v8M4.5 7.5L8 11l3.5-3.5M2.5 13.5h11" /></svg>);
 export const IconColumns = () => (<svg {...p}><rect x="1.5" y="2.5" width="13" height="11" rx="1" /><path d="M8 2.5v11" /></svg>);
+export const IconButtons = () => (<svg {...p}><rect x="1.5" y="4.5" width="4" height="3" rx=".5" /><rect x="6.5" y="4.5" width="4" height="3" rx=".5" /><rect x="11.5" y="4.5" width="3" height="3" rx=".5" /><path d="M1.5 11h13" /></svg>);
+export const IconBroadcast = () => (<svg {...p}><circle cx="8" cy="8" r="1.5" /><path d="M5 5a4.2 4.2 0 0 0 0 6M11 5a4.2 4.2 0 0 1 0 6M3 3a7 7 0 0 0 0 10M13 3a7 7 0 0 1 0 10" /></svg>);
 export const IconList = () => (<svg {...p}><path d="M2.5 4h11M2.5 8h11M2.5 12h11" /></svg>);

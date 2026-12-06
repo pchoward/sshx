@@ -11,6 +11,12 @@
 - Plain-language errors: port already in use, ports below 1024, the server refusing to listen, the target refusing connections (counted per tunnel; the tunnel keeps running).
 - Tests: integration tests for all three kinds against the test server (banner through a local forward, SOCKS5 through a dynamic forward, a remote forward back to an echo server on this computer, port-in-use and refused targets), Vitest for the forward checks, and an E2E test (saved forward starts on connect and carries traffic, port-in-use error, Stop closes the port).
 
+### Terminal
+- **Button bar** (toolbar toggle) above the terminal: buttons that type text, for all sessions or only one session (dashed). Line breaks are sent as Enter; optional Enter at the end. Right-click a button to edit, move or delete it.
+- **Send to all**: a toolbar toggle sends typing, pastes and buttons to every connected terminal, with a red banner on each terminal while it's on.
+- **Highlighting**: regular-expression rules colour matching text in all terminals (display only). Defaults colour errors red and warnings amber; success words and IP addresses are ready to switch on. A dialog edits the rules with a live preview. Full-screen programs (vim, top) are left alone.
+- Tests: Vitest for matching, overlaps and bad patterns and for button text, and an E2E test (a button clicked with send-to-all runs in both terminals).
+
 ### Tests (connections)
 - Proxy protocol unit tests, integration tests (two-hop jump chain with per-hop host key checks and SFTP through it, unreachable jump target, SOCKS5 and HTTP proxies with passwords against microsocks and tinyproxy in the test container), reconnect store tests, and E2E tests for reconnect after a killed connection and for a jump host session.
 

@@ -10,6 +10,7 @@ import type {
   PromptAnswer,
   SavedForward,
   SessionConfig,
+  Snippet,
   SessionTree,
   TabEvent,
   TabKind,
@@ -60,6 +61,9 @@ export interface Tab {
   retry?: { attempt: number; at: number };
 }
 
+/** Terminals that broadcast typing reaches: connected terminal tabs. */
+export const broadcastTargets = (tabs: Tab[]) => tabs.filter((t) => t.kind === "terminal" && t.state === "connected").map((t) => t.id);
+
 /** Auto-reconnect: attempts after a dropped connection, waiting 2, 4, 8, 16, 30, 30… s. */
 export const MAX_RETRIES = 10;
 export const retryDelay = (attempt: number) => Math.min(30, 2 ** attempt) * 1000;
@@ -104,6 +108,18 @@ interface AppStore {
   confirm: ConfirmRequest | null;
   theme: Theme;
   sidebarCollapsed: boolean;
+  /** Snippet button bar above the terminal. */
+  buttonBar: boolean;
+  /** Typing (and buttons) go to every connected terminal. */
+  broadcast: boolean;
+  toggleButtonBar(): void;
+  setBroadcast(on: boolean): void;
+  /** Type into a terminal, or into all connected terminals in broadcast mode. */
+  typeInto(tabId: string, data: string): void;
+  /** Save global snippets / highlight rules (kept in the session file). */
+  saveTreeExtras(patch: Pick<SessionTree, "snippets" | "highlights">): void;
+  /** Save a session's own snippets. */
+  setSessionSnippets(sessionId: Uuid, snippets: Snippet[]): void;
   findOpen: boolean;
   error: string | null;
   /** Bumped after changes to files, so the panes list again. */
@@ -203,6 +219,8 @@ export const useApp = create<AppStore>((set, get) => {
     confirm: null,
     theme: (localStorage.getItem("sshx.theme") as Theme) || "system",
     sidebarCollapsed: false,
+    buttonBar: localStorage.getItem("sshx.buttonBar") === "1",
+    broadcast: false,
     findOpen: false,
     error: null,
     fsSeq: 0,
@@ -526,6 +544,26 @@ export const useApp = create<AppStore>((set, get) => {
       set({ theme });
     },
 
+    toggleButtonBar() {
+      const on = !get().buttonBar;
+      localStorage.setItem("sshx.buttonBar", on ? "1" : "0");
+      set({ buttonBar: on });
+    },
+    setBroadcast: (on) => set({ broadcast: on }),
+    typeInto(tabId, data) {
+      const ids = get().broadcast ? broadcastTargets(get().tabs) : [tabId];
+      backend().then((b) => ids.forEach((id) => b.termInput(id, data, false)));
+    },
+    saveTreeExtras(patch) {
+      const tree = { ...get().tree, ...patch };
+      set({ tree });
+      backend()
+        .then((b) => b.sessionsSave(tree))
+        .catch((e) => set({ error: `Could not save settings: ${e}` }));
+    },
+    setSessionSnippets(sessionId, snippets) {
+      persist(updateNode(get().tree.nodes, sessionId, (n) => (n.type === "session" ? { ...n, snippets } : n)));
+    },
     toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
     setFindOpen: (findOpen) => set({ findOpen }),
     setError: (error) => set({ error }),

@@ -46,6 +46,7 @@ export interface SessionConfig {
   proxy: ProxySettings | null;
   autoReconnect: boolean;
   forwards: SavedForward[];
+  snippets: Snippet[];
 }
 
 export interface ProxySettings {
@@ -69,6 +70,27 @@ export type TreeNode = Folder | SessionConfig;
 export interface SessionTree {
   version: number;
   nodes: TreeNode[];
+  /** Button bar entries for every session. */
+  snippets?: Snippet[];
+  /** Highlighting rules; absent = built-in defaults. */
+  highlights?: HighlightRule[] | null;
+}
+
+export interface Snippet {
+  id: Uuid;
+  name: string;
+  /** Line breaks are sent as Enter. */
+  text: string;
+  /** Press Enter after the text. */
+  enter: boolean;
+}
+
+export interface HighlightRule {
+  id: Uuid;
+  pattern: string;
+  color: string;
+  caseSensitive: boolean;
+  enabled: boolean;
 }
 
 /** "lost": the connection dropped by itself (not exit / close). */

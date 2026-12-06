@@ -113,3 +113,9 @@
 - Remote forwards need an explicit port (asking the server for "any port" works in SSH but you couldn't tell which one you got). Whether others can reach it depends on the server's `GatewayPorts`.
 - A forwarded connection that fails (target refused) is counted and its reason shown; the tunnel keeps listening.
 
+## D15 – Button bar, send to all, highlighting (Phase 5)
+
+- Buttons and highlight rules are saved in `sessions.json` (global ones at the top level, session buttons in the session), so they travel with the sessions file. They are plain text: the dialog says not to put passwords in buttons.
+- Send to all reaches **connected terminal tabs** only (not file browsers, not tabs still connecting). It is off at start and not remembered, so it can't surprise you after a restart.
+- Highlighting uses xterm decorations: it never changes the received bytes, logs, or copy/paste. Each line is scanned once (when the cursor leaves it; the cursor line is rescanned on each write). Limits: the last 4000 coloured matches and 50 per line; a match that wraps onto the next line isn't coloured; changing the rules recolours the last 1000 lines. The alternate screen (vim, top, less) is not coloured.
+

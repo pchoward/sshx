@@ -385,13 +385,15 @@ export function mockBackend(): Backend {
               t.emit({ type: "cwd", path: to });
             } else out += `cd: ${arg}: No such file or directory\r\n`;
           }
+          else if (cmd.startsWith("echo ")) out += cmd.slice(5) + "\r\n";
+          else if (cmd === "dmesg") out += "[  1.02] eth0: link up\r\n[  2.10] sda: I/O error, dev sda, sector 2048\r\n[  2.11] EXT4-fs warning: mounting fs with errors\r\n[  3.00] sshd: Accepted publickey for tester from 10.0.0.7\r\n";
           else if (cmd === "exit") {
             t.emit({ type: "data", data: enc("\r\nlogout\r\n") });
             t.emit({ type: "exit", code: 0 });
             t.emit({ type: "state", state: "disconnected" });
             tabs.delete(tabId);
             return;
-          } else if (cmd) out += `${cmd}: mock shell only knows ls, cd, pwd and exit\r\n`;
+          } else if (cmd) out += `${cmd}: mock shell only knows ls, cd, pwd, echo, dmesg and exit\r\n`;
           t.emit({ type: "data", data: enc(out + promptStr(t)) });
         } else if (ch === "\x7f" || ch === "\b") {
           if (t.line) {
