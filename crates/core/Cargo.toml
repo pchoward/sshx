@@ -20,6 +20,7 @@ uuid = { version = "1", features = ["v4", "serde"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 keyring = "4"
 base64 = "0.22"
+quick-xml = { version = "0.42", features = ["serialize"] }
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.56"

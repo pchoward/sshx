@@ -1,9 +1,28 @@
 //! Parsers for saved sessions from other clients.
 
+use std::collections::HashMap;
+
+use secrecy::SecretString;
+use uuid::Uuid;
+
+use crate::sessions::Node;
+
+pub mod filezilla;
+pub mod json;
 pub mod openssh;
 pub mod putty;
 mod registry;
+pub mod securecrt;
 pub mod winscp;
+
+/// Import data held in memory. Preview and export serialize the session nodes
+/// separately. Only an explicit user action may move passwords to the keychain.
+#[derive(Default)]
+pub struct ParsedImport {
+    pub nodes: Vec<Node>,
+    pub passwords: HashMap<Uuid, SecretString>,
+    pub unavailable_passwords: usize,
+}
 
 fn decode_name(name: &str) -> String {
     let mut input = name.as_bytes();
