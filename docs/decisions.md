@@ -12,7 +12,7 @@
 | Password | Pass (wrong password → `AuthFailed`) | `password_auth_and_wrong_password` |
 | Public key: OpenSSH ed25519/RSA/ECDSA, PEM RSA, encrypted OpenSSH, **PuTTY .ppk v2 + v3, plain and encrypted** | Pass | `private_key_formats`, `encrypted_key_asks_prompter` |
 | Agent: `SSH_AUTH_SOCK` | Pass (Docker server and in-process server) | `agent_auth_unix_socket`, `agent_inproc::unix_ssh_agent` |
-| Agent: Windows OpenSSH agent, Pageant | Code type-checks for Windows locally; **verified only by the `windows-agents` CI job** (in-process russh server, real agent/Pageant) | `agent_inproc::{windows_openssh_agent, pageant}` |
+| Agent: Windows OpenSSH agent, Pageant | Pass on GitHub `windows-latest` (CI run 47644768680): real Windows OpenSSH agent service and PuTTY Pageant, logging in to an in-process russh server | `agent_inproc::{windows_openssh_agent, pageant}` |
 | Keyboard-interactive, incl. 2-prompt MFA (PAM password + TOTP) | Pass | `keyboard_interactive_*`, `mfa_two_prompts_password_and_totp` |
 | Legacy-only server (`diffie-hellman-group14-sha1`, `ssh-rsa`, `aes128-cbc`, `hmac-sha1`) | Pass with the opt-in Legacy profile (password + RSA key, shell + SFTP). The Modern profile is refused by that server (no silent downgrade). Confirmed in the server's own log. | `legacy_only_server` |
 | No SFTP subsystem | Reported as `Error::NoSftp`, and the connection stays usable (basis for the SCP fallback in Phase 6) | `server_without_sftp_reports_no_sftp` |
