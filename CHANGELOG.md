@@ -1,5 +1,29 @@
 # Changelog
 
+## Phase 4 – Transfer queue (2026-12-06)
+- One transfer queue for the whole app, docked at the bottom like FileZilla: **Queued | Failed | Successful | Log**. One row per file with progress, speed and time left; a summary line with files and bytes left, total speed and ETA.
+- Runs 3 transfers at once by default, at most 2 per server (both settable). Each running file has its own SFTP channel; idle channels are reused for the next file on the same connection.
+- Pause / Resume / Cancel per file and for everything; Retry and Retry all for failed files; Clear successful. Cancel deletes the partial file.
+- Network errors are retried automatically (2 times by default) and the item waits while its server is not connected ("Waiting for a connection", with a Connect button), then continues when you connect again. The queue is saved (`queue.json` in the data folder, no secrets) and survives a restart; files that were running continue from their partial file.
+- Files are written as `name.filepart` and renamed when complete, so an interrupted copy never leaves a short file under the real name. Resuming continues from the bytes the server confirmed.
+- Per-file "File already exists" dialog showing both sizes and dates, with **Overwrite / Overwrite if newer / Resume / Rename (`name (1).ext`) / Skip** and "Do this for all files in this transfer"; "Later" leaves it waiting while other files go on.
+- Settings: transfers at once, per server, speed limit (shared by all transfers), automatic retries, keep modification times (on by default), copy permissions, compatibility mode (one request at a time).
+- Faster copy engine: up to 64 pipelined requests per file, request size from the server's `limits@openssh.com` (up to 255 KiB, 32 KiB otherwise). On loopback with a 1 GiB file it matches OpenSSH `sftp` (≈100% up and down; spec target ≥ 80%). `bench/run.sh` repeats the measurement.
+- Closing a tab no longer stops its transfers: a running transfer keeps the connection open until it finishes.
+- Tests: core copy tests (round trip with mtime/permissions, compatibility mode and Resume of a foreign partial file, resume after a dropped connection both ways via an in-test TCP proxy that cuts the link, resume from acknowledged bytes, speed limit with progress during the limit), 6 queue model unit tests, 3 Vitest for the queue views, and a desktop E2E test (speed limit, pause, `.filepart` on the server, resume, Rename on conflict).
+
+## Phase 3 – SFTP browser (2026-12-06)
+- File browser tabs on the same SSH connection as the terminal (no second login). A connection stays open while any tab uses it.
+- Commander layout (this computer | server) and Explorer layout (server only, with Upload… and Download to…). The choice is remembered.
+- File panes: path bar with clickable breadcrumbs (click or Ctrl+L to type a path), back / forward / up / home, places (home, drives), filter with `*` and `?`, hidden files toggle, sortable columns (name, size, modified, permissions as `rwxr-xr-x` + octal, owner, group), symlink targets, virtualized rows for large folders, multi-select (Ctrl/Shift, Ctrl+A), type-to-jump.
+- Keys: Enter open, Backspace / Alt+Up up, Alt+Left/Right back/forward, F2 rename (inline), F5 copy to the other side, F7 new folder, Del delete (with confirmation), Ctrl+R refresh, Tab switches panes. Context menu with the same actions, plus Copy path, Folder size and Open terminal here.
+- Transfers: upload and download of files and folders (recursive), conflict dialog when files already exist (Overwrite / Skip existing / Cancel), progress with speed and time left, Stop. Links to folders are skipped, links to files are copied as the file. A failed file is removed rather than left half-written.
+- Drag and drop: between panes (upload / download), onto a folder row, within a pane (move into a folder), and files from Explorer / Finder / the desktop onto the server side (upload).
+- Ctrl+Alt+S (or the toolbar button) opens a file browser in the terminal's current folder; pressed again in that browser it goes back to the terminal. "Follow terminal" keeps the browser in the shell's folder as you `cd`. "Terminal here" opens a shell in the browsed folder.
+- Session tree: "Open file browser" in the context menu. In-app drag (session tree, tabs, files) now uses pointer events (see D9).
+- Core: `RemoteFs` (list with owner/group names, stat, mkdir, rename, recursive delete that never follows links, folder size), `local_fs`, `transfer` (plan + run), shell cwd tracking (`cwd.rs`), plain-language file errors.
+- Tests: 22 core unit, 5 new file integration tests (listing, operations, round trip, cwd probe + OSC 7, no-SFTP server), 17 Vitest, and 3 new desktop E2E tests (Ctrl+Alt+S + follow, file operations incl. conflict, Terminal here). The E2E run now uses its own HOME and keyring.
+
 ## Phase 2 – Terminal MVP (2026-12-06)
 - Desktop app (Tauri 2 + React + xterm.js): session tree (folders, search, multi-select, drag-and-drop, rename, duplicate, delete, connect all), quick connect bar, tabs with state dot (reorder, middle-click close), status bar (user@host, host key, negotiated kex · cipher · MAC, keepalive, legacy warning), light/dark/system theme.
 - Terminal: WebGL renderer with fallback, fit, find (case / regex), clickable links, Unicode 11, scrollback 10k default up to 1M, copy-on-select and right-click paste options, multi-line paste confirmation, per-session font, cursor, bell, answerback and Backspace (DEL/^H) mapping.

@@ -72,7 +72,7 @@ Each phase ends with: tests run, a short report (works / doesn't / decisions to 
 |---|---|
 | ~~PuTTY `.ppk` isn't supported~~ | Resolved in Phase 1: russh/ssh-key already parse v2/v3 (tested with fixtures). No `crates/ppk` needed. |
 | Windows-only things (Pageant, Credential Manager, registry importers, MSI, native look) **can't be exercised in this Linux container** | GitHub Actions `windows-latest` jobs for build and tests. Pageant and real-appliance interop need a manual check on your Windows machine; I'll provide a checklist per phase. |
-| Drag *out* of a webview to Explorer isn't natively supported in Tauri | Use the `tauri-plugin-drag` approach (native drag session with a temp file promise). Fallback: "Download to…" dialog. Validate in Phase 3. |
+| Drag *out* of a webview to Explorer isn't natively supported in Tauri | Use the `tauri-plugin-drag` approach (native drag session with a temp file promise). Fallback: "Download to…" dialog. Validate in Phase 3. **Phase 3:** blocked, see decisions D9. |
 | Throughput target vs OpenSSH | russh-sftp pipelining + bench in Phase 4. If short, tune window/packet size and outstanding requests before anything else. |
 | Docker daemon isn't running in this cloud container | Try starting `dockerd` in Phase 1. Fallback: spawn `sshd` processes with temp configs from tests; CI uses service containers. |
 

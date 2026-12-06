@@ -59,21 +59,27 @@ export interface SessionTree {
 
 export type TabState = "connecting" | "authenticating" | "connected" | "disconnected" | "failed";
 
+/** What a connection reports; shared by every tab on it. */
+export interface ConnInfo {
+  connId: string;
+  host: string;
+  port: number;
+  username: string;
+  hostKeyAlgorithm: string;
+  hostKeyFingerprint: string;
+  legacyAlgorithms: boolean;
+  kex: string | null;
+  cipher: string | null;
+  /** null for AEAD ciphers */
+  mac: string | null;
+  keepaliveSecs: number;
+  sessionId: Uuid | null;
+}
+
 export type TabEvent =
   | { type: "state"; state: TabState }
-  | {
-      type: "connected";
-      host: string;
-      port: number;
-      username: string;
-      hostKeyAlgorithm: string;
-      hostKeyFingerprint: string;
-      legacyAlgorithms: boolean;
-      kex: string | null;
-      cipher: string | null;
-      mac: string | null;
-      keepaliveSecs: number;
-    }
+  | ({ type: "connected" } & ConnInfo)
+  | { type: "cwd"; path: string }
   | { type: "data"; data: string }
   | { type: "error"; message: string; detail: string }
   | { type: "log"; path: string | null }
@@ -109,10 +115,17 @@ export type PromptAnswer =
   | { kind: "responses"; values: string[] }
   | { kind: "ack" };
 
+export type TabKind = "terminal" | "sftp";
+
 export interface ConnectRequest {
   tabId: string;
+  kind: TabKind;
   sessionId?: Uuid;
   quick?: { host: string; port: number; username: string };
+  /** Open on this live connection instead of logging in again. */
+  connId?: string;
+  /** Terminal: cd here once the shell starts. */
+  startDir?: string;
   cols: number;
   rows: number;
 }
@@ -128,4 +141,123 @@ export interface AppInfo {
   logDir: string;
   keychainAvailable: boolean;
   keychainError: string | null;
+}
+
+// ---- files (crates/core/src/fs.rs, src-tauri/src/files.rs)
+
+export type FileKind = "file" | "dir" | "symlink" | "other";
+
+export interface FileEntry {
+  name: string;
+  path: string;
+  kind: FileKind;
+  size: number;
+  mtime: number | null;
+  permissions: number | null;
+  owner: string | null;
+  group: string | null;
+  linkTarget: string | null;
+  targetIsDir: boolean;
+  hidden: boolean;
+}
+
+export interface Listing {
+  path: string;
+  parent: string | null;
+  entries: FileEntry[];
+}
+
+export interface LocalPlaces {
+  home: string;
+  roots: string[];
+  temp: string;
+  separator: string;
+}
+
+export interface DirSize {
+  bytes: number;
+  files: number;
+  dirs: number;
+  errors: number;
+}
+
+export type Direction = "upload" | "download";
+
+export interface PlanSummary {
+  planId: string;
+  files: number;
+  totalBytes: number;
+  conflicts: number;
+  conflictExamples: string[];
+  skipped: string[];
+}
+
+// ---- transfer queue (mirrors sshx_core::queue and src-tauri/src/queue.rs)
+
+export type ItemState = "queued" | "running" | "paused" | "conflict" | "failed" | "done" | "skipped";
+export type ConflictChoice = "overwrite" | "overwriteIfNewer" | "resume" | "rename" | "skip";
+
+export interface QueueTarget {
+  sessionId: Uuid | null;
+  host: string;
+  port: number;
+  username: string;
+}
+
+export interface QueueItem {
+  id: number;
+  batch: string;
+  target: QueueTarget;
+  direction: Direction;
+  src: string;
+  dst: string;
+  isDir: boolean;
+  size: number;
+  mtime: number | null;
+  perms: number | null;
+  state: ItemState;
+  doneBytes: number;
+  error: CmdError | null;
+  attempts: number;
+  started: boolean;
+  choice: ConflictChoice | null;
+  parent: number | null;
+  writtenTo: string | null;
+  /** The file at the destination, while in "conflict". */
+  existing: { size: number; mtime: number | null } | null;
+}
+
+export interface QueueSettings {
+  maxRunning: number;
+  perConnection: number;
+  /** KiB/s; 0 = unlimited. */
+  speedLimitKib: number;
+  preserveMtime: boolean;
+  preservePerms: boolean;
+  /** One request at a time, for servers that mishandle pipelining. */
+  compatMode: boolean;
+  autoRetries: number;
+}
+
+export interface QueueLogLine {
+  time: number;
+  error: boolean;
+  text: string;
+}
+
+export interface QueueSnapshot {
+  items: QueueItem[];
+  settings: QueueSettings;
+  log: QueueLogLine[];
+}
+
+export interface QueueProgress {
+  items: { id: number; doneBytes: number; bps: number }[];
+  totalBps: number;
+}
+
+/** Errors from file commands. */
+export interface CmdError {
+  message: string;
+  detail: string;
 }

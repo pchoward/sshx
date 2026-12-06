@@ -9,6 +9,7 @@ version.workspace = true
 russh.workspace = true
 russh-sftp.workspace = true
 tokio.workspace = true
+futures.workspace = true
 async-trait.workspace = true
 thiserror.workspace = true
 tracing.workspace = true

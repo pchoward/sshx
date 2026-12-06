@@ -16,6 +16,15 @@ COPY keys/authorized_keys /home/tester/.ssh/authorized_keys
 RUN chown -R tester:tester /home/tester/.ssh && chmod 700 /home/tester/.ssh && chmod 600 /home/tester/.ssh/authorized_keys \
  && printf 'JBSWY3DPEHPK3PXP\n" TOTP_AUTH\n" WINDOW_SIZE 17\n' > /home/mfauser/.google_authenticator \
  && chown mfauser:mfauser /home/mfauser/.google_authenticator && chmod 400 /home/mfauser/.google_authenticator
+# Read-only listing fixtures for the SFTP tests.
+RUN mkdir -p /srv/fixtures/sub /srv/fixtures/locked \
+ && printf 'hello\n' > /srv/fixtures/hello.txt \
+ && printf 'x' > '/srv/fixtures/with space.txt' \
+ && printf 'nested\n' > /srv/fixtures/sub/nested.txt \
+ && printf 'h' > /srv/fixtures/.hidden \
+ && printf 'o' > /srv/fixtures/owned.txt && chown tester:tester /srv/fixtures/owned.txt && chmod 640 /srv/fixtures/owned.txt \
+ && ln -s hello.txt /srv/fixtures/link-to-hello && ln -s sub /srv/fixtures/link-to-sub && ln -s nowhere /srv/fixtures/broken-link \
+ && chmod 700 /srv/fixtures/locked && touch -d '2024-01-02 03:04:05 UTC' /srv/fixtures/hello.txt
 COPY pam-sshd /etc/pam.d/sshd
 COPY sshd_modern.conf sshd_legacy.conf sshd_scponly.conf /etc/ssh/
 COPY entrypoint.sh /entrypoint.sh

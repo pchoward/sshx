@@ -33,6 +33,18 @@ pub enum Error {
     Sftp(#[from] russh_sftp::client::error::Error),
     #[error("The server does not provide the SFTP subsystem")]
     NoSftp,
+    /// A file operation failed: `reason` is plain language
+    /// ("Permission denied"), `detail` is the protocol/OS error.
+    #[error("{reason}: {path}")]
+    Fs {
+        op: &'static str,
+        path: String,
+        reason: String,
+        detail: String,
+    },
+    /// The user cancelled a long operation (transfer, folder size).
+    #[error("Stopped")]
+    Stopped,
     #[error("{0}")]
     Other(String),
 }
@@ -45,6 +57,59 @@ impl fmt::Display for RemainingHint<'_> {
             Ok(())
         } else {
             write!(f, " (the server accepts: {})", self.0.join(", "))
+        }
+    }
+}
+
+impl Error {
+    pub(crate) fn fs_sftp(
+        op: &'static str,
+        path: &str,
+        e: russh_sftp::client::error::Error,
+    ) -> Self {
+        use russh_sftp::client::error::Error as E;
+        use russh_sftp::protocol::StatusCode as C;
+        let reason = match &e {
+            E::Status(s) => match s.status_code {
+                C::NoSuchFile => "No such file or directory".to_owned(),
+                C::PermissionDenied => "Permission denied".to_owned(),
+                C::OpUnsupported => "The server doesn't support this".to_owned(),
+                C::NoConnection | C::ConnectionLost => "The connection was lost".to_owned(),
+                _ if !s.error_message.is_empty() && s.error_message != "Failure" => {
+                    s.error_message.clone()
+                }
+                _ => format!("The server refused to {op}"),
+            },
+            E::Timeout => "The server did not answer in time".to_owned(),
+            _ => format!("Could not {op}"),
+        };
+        Error::Fs {
+            op,
+            path: path.to_owned(),
+            reason,
+            detail: format!("{e:?}"),
+        }
+    }
+
+    /// For callers outside the crate (the app's own local path handling).
+    pub fn fs_io_pub(op: &'static str, path: &std::path::Path, e: std::io::Error) -> Self {
+        Self::fs_io(op, path, e)
+    }
+
+    pub(crate) fn fs_io(op: &'static str, path: &std::path::Path, e: std::io::Error) -> Self {
+        use std::io::ErrorKind as K;
+        let reason = match e.kind() {
+            K::NotFound => "No such file or directory".to_owned(),
+            K::PermissionDenied => "Permission denied".to_owned(),
+            K::AlreadyExists => "It already exists".to_owned(),
+            K::DirectoryNotEmpty => "The folder is not empty".to_owned(),
+            _ => e.to_string(),
+        };
+        Error::Fs {
+            op,
+            path: path.display().to_string(),
+            reason,
+            detail: format!("{e:?}"),
         }
     }
 }

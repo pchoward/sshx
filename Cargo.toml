@@ -9,6 +9,7 @@ version = "0.1.0"
 repository = "https://github.com/pchoward/sshx"
 
 [workspace.dependencies]
+futures = "0.3"
 russh = { version = "0.66.1", features = ["cipher-aes-cbc", "cipher-3des", "kex-dh", "hash-sha1", "key-rsa", "key-encryption"] }
 russh-sftp = "4.0.0"
 tokio = { version = "1", features = ["full"] }

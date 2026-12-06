@@ -52,3 +52,46 @@
 - Terminal output crosses IPC as base64 over a per-tab `tauri::ipc::Channel` (ordered, no global event fan-out). Prompts (host key, password, MFA) are global events answered by id; only one is shown at a time and its tab is brought to front.
 - `src/api/mock.ts` is an in-browser backend so the UI can be developed and screenshotted with `npm run dev` without Rust.
 - Desktop E2E uses tauri-driver + WebKitWebDriver, which exist only on Linux. Windows (Edge WebDriver) could be added later; macOS has no WebDriver for WKWebView. Windows is covered by CI builds plus the manual checklist.
+
+## D7 – One connection, many tabs (Phase 3)
+
+- A connection is shared by every tab opened on it (terminal, file browser, "Terminal here", Ctrl+Alt+S). The app counts leases; the last tab to close disconnects. **Reconnect** in a tab always logs in again rather than reusing a connection that may be gone.
+- Browsing uses one long-lived SFTP channel per connection (`RawSftpSession`, because its directory listing carries the `ls -l` line, the only source of owner and group *names*). Each transfer opens its own SFTP channel, so a big copy doesn't block browsing.
+- A second "Open file browser" for a saved session reuses that session's live connection if one exists.
+
+## D8 – Following the shell's folder (Phase 3)
+
+- Shells that report their folder (OSC 7, VS Code's OSC 633 `Cwd=`, iTerm2's OSC 1337 `CurrentDir=`) are used directly.
+- Otherwise a probe runs on a separate exec channel: the terminal's shell is started with `LC_SSHX_TAB=<tab id>` in its environment, and the probe finds the newest process with that tag in `/proc/*/environ` and reads its `cwd`. No command is typed into the user's shell.
+- **Limits, for review:** the probe needs Linux `/proc` and an sshd that accepts `LC_*` variables (`AcceptEnv LANG LC_*`, the Debian/Ubuntu/RHEL default). On other servers Ctrl+Alt+S opens the browser in the last folder the shell reported, or in the home folder. With "Follow terminal" on, the probe runs once after each Enter, when output has been quiet for 300 ms.
+- Ctrl+Alt+S is ignored while AltGr is held, because on Windows AltGr is Ctrl+Alt and AltGr+S types a letter on some keyboard layouts (e.g. Polish ś).
+
+## D9 – Drag and drop (Phase 3)
+
+- To receive files dragged in from Explorer/Finder, Tauri's native drop handler stays on. On Windows that handler disables HTML5 drag and drop inside the webview, so every in-app drag (session tree, tabs, file rows) is done with pointer events (`src/lib/drag.ts`).
+- **Drag *out* to Explorer is not done.** The plan was `tauri-plugin-drag` (MIT/Apache). Its current release depends on gtk 0.18 while Tauri 2.13 uses gtk 0.19, so adding it forces Cargo to an older Tauri that doesn't build. Options: (a) wait for an upstream release; (b) write a small Windows-only OLE drag source ourselves (a native drag that hands Explorer the files after downloading them to a temp folder), about a day of work; (c) keep "Download to…" only. **Decided (option c):** "Download to…" and dragging into the "This computer" pane cover it; no native drag-out in v1.
+
+## D10 – Transfers before the Phase 4 queue (Phase 3)
+
+- Phase 3 has a deliberately small transfer engine: plan (expand folders, count bytes, find existing files), then run one file at a time with 256 KiB chunks. The FileZilla-style queue (parallel, retry, resume, pause, speed limit, persistence) is Phase 4 and will replace the runner, not the plan.
+- Existing files: the whole transfer asks once (Overwrite / Skip existing / Cancel). Per-file choices, "newer only" and resume come with the queue.
+- Delete on the local side deletes; it does not use the Recycle Bin / Trash. The confirmation says so. **Review:** moving to the Recycle Bin can be added (the `trash` crate is MIT) if you prefer.
+
+## D11 – Copy engine (Phase 4)
+
+- Requests per file: up to 64 in flight. Request size comes from the server's `limits@openssh.com` reply (OpenSSH says 255 KiB), else 32 KiB, the size every server must accept. **Compatibility mode** sends one request at a time for servers that misbehave with many in flight.
+- Writes are acknowledged in order, so everything below the last acknowledged offset is on the server. A resumed upload starts there (the queue keeps it per file). With no record of it (e.g. an older partial file) it starts 8 MiB before the end of the `.filepart`, which is more than can be unacknowledged at once, so a hole can't survive. Downloads write sequentially and resume at the partial file's size.
+- Partial files are named `<name>.filepart` next to the target and renamed over it when complete (`posix-rename@openssh.com` where available, otherwise remove + rename).
+- The speed limit is one token bucket shared by all transfers. It starts empty, so a limited transfer never bursts above the limit at the start.
+- **Benchmark caveat:** measured on loopback to the Docker server (no network latency), 1 GiB: sshx ≈ 370 MB/s up / 397 MB/s down vs OpenSSH 357 / 393. With 32 KiB requests it drops to ~72%, so the gain is from the request size. A real LAN adds latency, which pipelining is meant to hide; that is untested here. `bench/run.sh <MiB> <host> <port>` runs it against any server.
+- The dropped-connection tests use a small TCP proxy inside the test that cuts the link at 20 MiB, instead of toxiproxy (one less service to run in CI).
+
+## D12 – The queue (Phase 4)
+
+- One item per file or folder, grouped by the drag/F5 that created them. A folder must be created before anything in it starts. Limits: 3 at once in total, 2 per server.
+- Items belong to a **server** (session, host, port, user), not a tab. They run on any open connection to that server and hold it open while running. With no connection, items wait. **They do not connect on their own**: a saved queue continues once you open a session to that server. A waiting row says "Waiting for a connection to user@host" and has a **Connect** button (opens the saved session's file browser, or a quick connection). Auto-connecting was left out because it could raise password prompts nobody asked for.
+- Conflicts are asked per file, when the file's turn comes (other files keep going). The answer can apply to the rest of the same transfer. Folders that already exist are merged, never asked about.
+- Automatic retries only for network-type errors (timeouts, closed channel). Permission and disk errors fail right away so you see them.
+- The UI gets a "changed" event and fetches a snapshot of the whole queue (at most ~5 a second), plus progress events 4 times a second. The list shows the first 500 rows. That is fine for thousands of files; a queue of 100k files would need paging (not done).
+- Cancel deletes the partial file. Pause keeps it.
+

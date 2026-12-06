@@ -166,11 +166,23 @@ export function TerminalView({ tab, active, dark }: Props) {
     if (seq > 1) t.write("\r\n\x1b[2m--- reconnecting ---\x1b[0m\r\n");
     backend().then((b) =>
       b
-        .connect({ tabId: tab.id, sessionId: tab.sessionId, quick: tab.quick, cols: t.cols, rows: t.rows }, (ev) => {
+        .connect(
+          {
+            tabId: tab.id,
+            kind: "terminal",
+            sessionId: tab.sessionId,
+            quick: tab.quick,
+            connId: tab.reuseConnId,
+            startDir: tab.startDir,
+            cols: t.cols,
+            rows: t.rows,
+          },
+          (ev) => {
           if (startedSeq.get(tab.id) !== seq) return; // superseded by a reconnect
           if (ev.type === "data") terminals.get(tab.id)?.write(decode(ev.data));
           else useApp.getState().onTabEvent(tab.id, ev);
-        })
+          },
+        )
         .catch((e) => useApp.getState().onTabEvent(tab.id, { type: "error", message: String(e), detail: "" })),
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
