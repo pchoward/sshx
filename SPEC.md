@@ -1,7 +1,7 @@
 # Build Prompt: Combined SSH Terminal and SFTP/SCP File Manager
 
-(Original spec provided by the project owner on 2026-12-06. Summary of binding requirements; the full
-text lives in the first session transcript and is reproduced here section by section.)
+(Condensed copy of the spec the project owner provided on 2026-12-06. It keeps every requirement but drops
+the Phase 0 research table and layout sketch. If anything here conflicts with the owner's original, the original wins.)
 
 ## Goal
 Free, cross-platform (Windows 11 primary; macOS, Linux) desktop app combining a tabbed SSH terminal with a
