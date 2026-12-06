@@ -49,6 +49,7 @@ export function TerminalView({ tab, active, dark }: Props) {
   const highlighter = useRef<Highlighter | null>(null);
   const highlights = useApp((s) => s.tree.highlights);
   const broadcast = useApp((s) => s.broadcast);
+  const scheme = useApp((s) => s.terminalScheme);
   const [bellFlash, setBellFlash] = useState(false);
   const findOpen = useApp((s) => s.findOpen && active);
   const settings = tab.terminal;
@@ -62,7 +63,7 @@ export function TerminalView({ tab, active, dark }: Props) {
       cursorStyle: settings.cursorStyle,
       cursorBlink: settings.cursorBlink,
       allowProposedApi: true,
-      theme: terminalTheme(dark),
+      theme: { ...terminalTheme(dark), ...scheme?.theme },
       rightClickSelectsWord: !settings.rightClickPaste,
     });
     const f = new FitAddon();
@@ -220,8 +221,8 @@ export function TerminalView({ tab, active, dark }: Props) {
   }, [active]);
 
   useEffect(() => {
-    if (term.current) term.current.options.theme = terminalTheme(dark);
-  }, [dark]);
+    if (term.current) term.current.options.theme = { ...terminalTheme(dark), ...scheme?.theme };
+  }, [dark, scheme]);
 
   useEffect(() => {
     highlighter.current?.setRules(compileRules(highlights ?? DEFAULT_HIGHLIGHTS));

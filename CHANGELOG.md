@@ -1,5 +1,9 @@
 # Changelog
 
+## Phase 7 – In progress
+
+- Added an Appearance dialog with system, light, and dark themes, plus terminal color scheme import from iTerm2 and Windows Terminal.
+
 ## Phase 6 – In progress
 
 - Added the core OpenSSH config importer for literal host aliases, including identity paths and saved-session jump chains. Fixture tests cover parsing, route resolution, and invalid jump routes.
