@@ -7,3 +7,5 @@ services:
       - "127.0.0.1:2221:22"     # modern: password, keys, kbd-interactive, MFA user
       - "127.0.0.1:2222:2222"   # legacy-only algorithms
       - "127.0.0.1:2223:2223"   # no SFTP subsystem (SCP/exec only)
+      - "127.0.0.1:1080:1080"   # SOCKS5 proxy (proxyuser/proxypass) into the container
+      - "127.0.0.1:8888:8888"   # HTTP CONNECT proxy (proxyuser/proxypass)

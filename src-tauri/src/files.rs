@@ -17,6 +17,19 @@ use crate::state::{AppState, PlannedTransfer};
 pub struct CmdError {
     message: String,
     detail: String,
+    /// For errors the UI acts on: `denied` (permission), `changed` (conflict).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    code: Option<&'static str>,
+}
+
+impl CmdError {
+    pub fn coded(code: &'static str, message: &str) -> Self {
+        Self {
+            message: message.to_owned(),
+            detail: String::new(),
+            code: Some(code),
+        }
+    }
 }
 
 impl From<Error> for CmdError {
@@ -26,6 +39,7 @@ impl From<Error> for CmdError {
             other => format!("{other:?}"),
         };
         Self {
+            code: e.is_permission_denied().then_some("denied"),
             message: e.to_string(),
             detail,
         }
@@ -37,12 +51,13 @@ impl From<String> for CmdError {
         Self {
             message,
             detail: String::new(),
+            code: None,
         }
     }
 }
 
-type Res<T> = Result<T, CmdError>;
-type St<'a> = State<'a, Arc<AppState>>;
+pub type Res<T> = Result<T, CmdError>;
+pub type St<'a> = State<'a, Arc<AppState>>;
 
 // ---------------------------------------------------------------- remote
 
@@ -93,6 +108,29 @@ pub async fn fs_remove(
         fs.remove(&p, &op.token).await?;
     }
     Ok(())
+}
+
+/// chmod / chown (owner and group by name or number), optionally recursive.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn fs_change_attrs(
+    state: St<'_>,
+    conn_id: String,
+    paths: Vec<String>,
+    mode: Option<sshx_core::ModeChange>,
+    owner: Option<String>,
+    group: Option<String>,
+    recurse: sshx_core::Recurse,
+    op_id: String,
+) -> Res<sshx_core::ChangeReport> {
+    let conn = state.conn(&conn_id)?;
+    let (uid, gid) = conn.resolve_ids(owner.as_deref(), group.as_deref()).await?;
+    let fs = conn.browse().await?;
+    let op = state.inner().start_op(&op_id);
+    let change = sshx_core::AttrChange { mode, uid, gid };
+    Ok(fs
+        .change_attrs(&paths, &change, recurse, &op.token, |_| {})
+        .await?)
 }
 
 #[tauri::command]

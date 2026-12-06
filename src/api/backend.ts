@@ -15,6 +15,17 @@ import type {
   QueueProgress,
   QueueSettings,
   QueueSnapshot,
+  ForwardSpec,
+  TunnelView,
+  AttrRequest,
+  EditFile,
+  Stamp,
+  SudoStage,
+  WatchView,
+  ChangeReport,
+  SyncOptions,
+  SyncPreview,
+  SyncApplied,
   Prompt,
   PromptAnswer,
   SecretStatus,
@@ -28,7 +39,7 @@ export interface Backend {
   sessionsLoad(): Promise<SessionTree>;
   sessionsSave(tree: SessionTree): Promise<void>;
   secretStatus(sessionId: Uuid): Promise<SecretStatus>;
-  secretSet(sessionId: Uuid, kind: "password" | "passphrase", value: string | null): Promise<void>;
+  secretSet(sessionId: Uuid, kind: "password" | "passphrase" | "proxyPassword", value: string | null): Promise<void>;
   connect(req: ConnectRequest, onEvent: (ev: TabEvent) => void): Promise<void>;
   termInput(tabId: string, data: string, binary?: boolean): void;
   termResize(tabId: string, cols: number, rows: number): void;
@@ -46,6 +57,8 @@ export interface Backend {
   fsMkdir(connId: string, path: string): Promise<void>;
   fsRename(connId: string, from: string, to: string): Promise<void>;
   fsRemove(connId: string, paths: string[], opId: string): Promise<void>;
+  /** chmod / chown; owner and group by name or number. */
+  fsChangeAttrs(connId: string, paths: string[], change: AttrRequest, opId: string): Promise<ChangeReport>;
   fsDirSize(connId: string, path: string, opId: string): Promise<DirSize>;
   /** Working directory of a terminal tab's shell, if it can be found. */
   termCwd(tabId: string): Promise<string | null>;
@@ -62,6 +75,11 @@ export interface Backend {
   transferDiscard(planId: string): void;
   /** Queue a plan; `choice` answers its conflicts in advance (null = ask per file). */
   queueAdd(planId: string, choice: ConflictChoice | null): Promise<number>;
+  /** Compare a local and a remote folder (direction = which side is the source). */
+  syncPlan(connId: string, localDir: string, remoteDir: string, direction: Direction, options: SyncOptions, syncId: string): Promise<SyncPreview>;
+  /** Run the chosen preview actions: deletes now, copies as a plan for queueAdd. */
+  syncApply(syncId: string, chosen: number[], planId: string): Promise<SyncApplied>;
+  syncDiscard(syncId: string): void;
   queueSnapshot(): Promise<QueueSnapshot>;
   queuePause(ids: number[]): void;
   /** Resume paused items, retry failed ones. */
@@ -74,6 +92,28 @@ export interface Backend {
   /** Something in the queue changed: fetch a snapshot. */
   onQueueChanged(cb: () => void): () => void;
   onQueueProgress(cb: (p: QueueProgress) => void): () => void;
+  tunnelList(): Promise<TunnelView[]>;
+  /** Start a forward on a live connection; rejects with the reason (also kept in the list). */
+  tunnelStart(connId: string, name: string, spec: ForwardSpec, savedId: Uuid | null): Promise<TunnelView>;
+  tunnelStop(id: string): Promise<void>;
+  onTunnelsChanged(cb: () => void): () => void;
+  /** Open a text file for the built-in editor (refuses binary, non-UTF-8, > 5 MB). */
+  editOpen(connId: string, path: string): Promise<EditFile>;
+  /** Save; with `expect`, rejects with code "changed" if the server copy differs. */
+  editSave(connId: string, path: string, text: string, bom: boolean, expect: Stamp | null): Promise<Stamp>;
+  editStat(connId: string, path: string): Promise<Stamp | null>;
+  /** Private copy in /tmp plus the `sudo cp` line to type into a terminal. */
+  editStageSudo(connId: string, path: string, text: string, bom: boolean): Promise<SudoStage>;
+  editStageDiscard(connId: string, tmp: string): Promise<void>;
+  /** Download, open in the default app (or `command`), upload on every change. */
+  editExternal(connId: string, path: string, command: string | null): Promise<WatchView>;
+  editWatchList(): Promise<WatchView[]>;
+  editWatchStop(id: string): Promise<void>;
+  editWatchResolve(id: string, overwrite: boolean): Promise<void>;
+  onWatchesChanged(cb: () => void): () => void;
+  /** Keep a connection open while an editor tab uses it. */
+  editHold(holder: string, connId: string): Promise<boolean>;
+  editRelease(holder: string): void;
   /** Stop a long operation (delete, folder size, plan, transfer). */
   opCancel(opId: string): void;
 
@@ -139,6 +179,7 @@ async function tauriBackend(): Promise<Backend> {
     fsMkdir: (connId, path) => invoke("fs_mkdir", { connId, path }),
     fsRename: (connId, from, to) => invoke("fs_rename", { connId, from, to }),
     fsRemove: (connId, paths, opId) => invoke("fs_remove", { connId, paths, opId }),
+    fsChangeAttrs: (connId, paths, c, opId) => invoke("fs_change_attrs", { connId, paths, ...c, opId }),
     fsDirSize: (connId, path, opId) => invoke("fs_dir_size", { connId, path, opId }),
     termCwd: (tabId) => invoke("term_cwd", { tabId }),
     termFollow: (tabId, on) => fire("term_follow", { tabId, on }),
@@ -154,6 +195,9 @@ async function tauriBackend(): Promise<Backend> {
       invoke("transfer_plan", { connId, direction, sources, destDir, planId }),
     transferDiscard: (planId) => fire("transfer_discard", { planId }),
     queueAdd: (planId, choice) => invoke("queue_add", { planId, choice }),
+    syncPlan: (connId, localDir, remoteDir, direction, options, syncId) => invoke("sync_plan", { connId, localDir, remoteDir, direction, options, syncId }),
+    syncApply: (syncId, chosen, planId) => invoke("sync_apply", { syncId, chosen, planId }),
+    syncDiscard: (syncId) => fire("sync_discard", { syncId }),
     queueSnapshot: () => invoke("queue_snapshot"),
     queuePause: (ids) => fire("queue_pause", { ids }),
     queueResume: (ids) => fire("queue_resume", { ids }),
@@ -163,6 +207,22 @@ async function tauriBackend(): Promise<Backend> {
     queueSettings: (settings) => fire("queue_settings", { settings }),
     onQueueChanged: (cb) => subscribe<null>("queue-changed", () => cb()),
     onQueueProgress: (cb) => subscribe<QueueProgress>("queue-progress", cb),
+    tunnelList: () => invoke("tunnel_list"),
+    tunnelStart: (connId, name, spec, savedId) => invoke("tunnel_start", { connId, name, spec, savedId }),
+    tunnelStop: (id) => invoke("tunnel_stop", { id }),
+    onTunnelsChanged: (cb) => subscribe<null>("tunnels-changed", () => cb()),
+    editOpen: (connId, path) => invoke("edit_open", { connId, path }),
+    editSave: (connId, path, text, bom, expect) => invoke("edit_save", { connId, path, text, bom, expect }),
+    editStat: (connId, path) => invoke("edit_stat", { connId, path }),
+    editStageSudo: (connId, path, text, bom) => invoke("edit_stage_sudo", { connId, path, text, bom }),
+    editStageDiscard: (connId, tmp) => invoke("edit_stage_discard", { connId, tmp }),
+    editExternal: (connId, path, command) => invoke("edit_external", { connId, path, command }),
+    editWatchList: () => invoke("edit_watch_list"),
+    editWatchStop: (id) => invoke("edit_watch_stop", { id }),
+    editWatchResolve: (id, overwrite) => invoke("edit_watch_resolve", { id, overwrite }),
+    onWatchesChanged: (cb) => subscribe<null>("edit-watches-changed", () => cb()),
+    editHold: (holder, connId) => invoke("edit_hold", { holder, connId }),
+    editRelease: (holder) => fire("edit_release", { holder }),
     opCancel: (opId) => fire("op_cancel", { opId }),
 
     onFileDrop: (cb) => {

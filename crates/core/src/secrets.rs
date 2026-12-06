@@ -14,12 +14,19 @@ pub const SERVICE: &str = "sshx";
 pub enum SecretKind {
     Password,
     KeyPassphrase,
+    /// Password for the session's SOCKS/HTTP proxy.
+    ProxyPassword,
+}
+
+impl SecretKind {
+    pub const ALL: [SecretKind; 3] = [Self::Password, Self::KeyPassphrase, Self::ProxyPassword];
 }
 
 pub fn secret_key(session: Uuid, kind: SecretKind) -> String {
     let k = match kind {
         SecretKind::Password => "password",
         SecretKind::KeyPassphrase => "key-passphrase",
+        SecretKind::ProxyPassword => "proxy-password",
     };
     format!("session:{session}:{k}")
 }
@@ -118,8 +125,21 @@ mod tests {
             name: "fw-core".into(),
             host: "192.0.2.1".into(),
             username: "admin".into(),
+            proxy: Some(crate::sessions::ProxySettings {
+                host: "proxy.example".into(),
+                port: 1080,
+                username: "puser".into(),
+                ..Default::default()
+            }),
             ..Default::default()
         };
+        let proxy_password = "Pr0xy-Secret-9931";
+        secrets
+            .set(
+                &secret_key(s.id, SecretKind::ProxyPassword),
+                &SecretString::from(proxy_password),
+            )
+            .unwrap();
         let password = "Sup3r-Secret-P@ss-4711";
         let passphrase = "my key phrase 0815";
         secrets
@@ -139,6 +159,7 @@ mod tests {
             .save(&SessionTree {
                 version: 1,
                 nodes: vec![Node::Session(s)],
+                ..Default::default()
             })
             .unwrap();
 
@@ -146,6 +167,10 @@ mod tests {
             let bytes = std::fs::read(&entry).unwrap();
             let text = String::from_utf8_lossy(&bytes);
             assert!(!text.contains(password), "password leaked into {entry:?}");
+            assert!(
+                !text.contains(proxy_password),
+                "proxy password leaked into {entry:?}"
+            );
             assert!(
                 !text.contains(passphrase),
                 "passphrase leaked into {entry:?}"

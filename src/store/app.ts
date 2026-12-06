@@ -8,7 +8,9 @@ import type {
   Direction,
   Prompt,
   PromptAnswer,
+  SavedForward,
   SessionConfig,
+  Snippet,
   SessionTree,
   TabEvent,
   TabKind,
@@ -55,7 +57,35 @@ export interface Tab {
   linkedTo?: string;
   /** File browser: follow the linked terminal's folder. */
   follow?: boolean;
+  /** Auto-reconnect after a dropped connection: next attempt and when. */
+  retry?: { attempt: number; at: number };
+  /** Editor: the remote file. */
+  edit?: { connId: string; path: string };
+  /** Editor: unsaved changes. */
+  dirty?: boolean;
 }
+
+/** Terminals that broadcast typing reaches: connected terminal tabs. */
+export const broadcastTargets = (tabs: Tab[]) => tabs.filter((t) => t.kind === "terminal" && t.state === "connected").map((t) => t.id);
+
+/** Auto-reconnect: attempts after a dropped connection, waiting 2, 4, 8, 16, 30, 30… s. */
+export const MAX_RETRIES = 10;
+export const retryDelay = (attempt: number) => Math.min(30, 2 ** attempt) * 1000;
+/** Errors that another try won't fix: wrong login, changed host key, bad settings. */
+export const isRetriable = (message: string) =>
+  !/^(Authentication|The server's host key|Host key|Jump host .*(Authentication|host key))/i.test(message) &&
+  !/(user name or password|rejected|cancel)/i.test(message);
+
+const retryTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const stopTimer = (id: string) => {
+  clearTimeout(retryTimers.get(id));
+  retryTimers.delete(id);
+};
+/** File browser: last remote folder, so a reconnect returns there. */
+const lastPaths = new Map<string, string>();
+export const rememberRemotePath = (tabId: string, path: string) => {
+  if (path) lastPaths.set(tabId, path);
+};
 
 export interface ConfirmRequest {
   title: string;
@@ -82,6 +112,19 @@ interface AppStore {
   confirm: ConfirmRequest | null;
   theme: Theme;
   sidebarCollapsed: boolean;
+  /** Snippet button bar above the terminal. */
+  buttonBar: boolean;
+  /** Typing (and buttons) go to every connected terminal. */
+  broadcast: boolean;
+  toggleButtonBar(): void;
+  setBroadcast(on: boolean): void;
+  /** Type into a terminal, or into all connected terminals in broadcast mode. */
+  typeInto(tabId: string, data: string): void;
+  /** Save global snippets / highlight rules (kept in the session file). */
+  saveTreeExtras(patch: Pick<SessionTree, "snippets" | "highlights" | "bookmarks">): void;
+  toggleBookmark(target: string | null, path: string): void;
+  /** Save a session's own snippets. */
+  setSessionSnippets(sessionId: Uuid, snippets: Snippet[]): void;
   findOpen: boolean;
   error: string | null;
   /** Bumped after changes to files, so the panes list again. */
@@ -101,6 +144,8 @@ interface AppStore {
   editSession(id: Uuid): void;
   newSessionDialog(parentId?: Uuid | null, partial?: Partial<SessionConfig>): void;
   saveEditing(session: SessionConfig): void;
+  /** Save a port forward in a session (from the Tunnels panel). */
+  addForward(sessionId: Uuid, f: SavedForward): void;
   closeEditor(): void;
 
   openSession(id: Uuid, kind?: TabKind): void;
@@ -111,11 +156,17 @@ interface AppStore {
   setFollow(tabId: string, on: boolean): void;
   connectSelected(): void;
   quickConnect(host: string, port: number, username: string): void;
-  closeTab(id: string): void;
+  /** Closes at once unless an editor has unsaved changes (then asks; `force` skips that). */
+  closeTab(id: string, force?: boolean): void;
+  /** Open a remote file in an editor tab on the connection of tab `fromTabId`. */
+  openEditor(fromTabId: string, path: string): void;
+  setDirty(id: string, dirty: boolean): void;
   /** Disconnect but keep the tab (for Reconnect). */
   disconnect(id: string): void;
   activateTab(id: string): void;
   reconnect(id: string): void;
+  /** Stop auto-reconnecting; the tab stays, with its Reconnect button. */
+  cancelReconnect(id: string): void;
   onTabEvent(id: string, ev: Exclude<TabEvent, { type: "data" }>): void;
   toggleLog(id: string): Promise<void>;
 
@@ -177,6 +228,8 @@ export const useApp = create<AppStore>((set, get) => {
     confirm: null,
     theme: (localStorage.getItem("sshx.theme") as Theme) || "system",
     sidebarCollapsed: false,
+    buttonBar: localStorage.getItem("sshx.buttonBar") === "1",
+    broadcast: false,
     findOpen: false,
     error: null,
     fsSeq: 0,
@@ -304,6 +357,10 @@ export const useApp = create<AppStore>((set, get) => {
 
     closeEditor: () => set({ editing: null }),
 
+    addForward(sessionId, f) {
+      persist(updateNode(get().tree.nodes, sessionId, (n) => (n.type === "session" ? { ...n, forwards: [...(n.forwards ?? []), f] } : n)));
+    },
+
     openSession(id, kind = "terminal") {
       const n = findNode(get().tree.nodes, id);
       if (n?.type !== "session") return;
@@ -347,6 +404,34 @@ export const useApp = create<AppStore>((set, get) => {
       });
     },
 
+    openEditor(fromTabId, path) {
+      const from = get().tabs.find((t) => t.id === fromTabId);
+      if (!from?.info) return;
+      const connId = from.info.connId;
+      const open = get().tabs.find((t) => t.kind === "editor" && t.edit?.connId === connId && t.edit.path === path);
+      if (open) return set({ activeTabId: open.id });
+      const t: Tab = {
+        id: uuid(),
+        kind: "editor",
+        title: path.split("/").pop() || path,
+        sessionId: from.sessionId,
+        quick: from.quick,
+        terminal: from.terminal,
+        state: "connected",
+        info: from.info,
+        logPath: null,
+        connectSeq: 1,
+        // The terminal a sudo save types into (if it's on the same connection).
+        linkedTo: from.kind === "terminal" ? from.id : from.linkedTo,
+        edit: { connId, path },
+      };
+      set((s) => ({ tabs: [...s.tabs, t], activeTabId: t.id }));
+    },
+
+    setDirty: (id, dirty) => {
+      if (get().tabs.find((t) => t.id === id)?.dirty !== dirty) patchTab(id, { dirty });
+    },
+
     openTerminalHere(tabId, dir) {
       const t = get().tabs.find((x) => x.id === tabId);
       if (!t?.info) return;
@@ -383,7 +468,25 @@ export const useApp = create<AppStore>((set, get) => {
       });
     },
 
-    closeTab(id) {
+    closeTab(id, force) {
+      const tab = get().tabs.find((t) => t.id === id);
+      if (tab?.kind === "editor") {
+        if (tab.dirty && !force) {
+          set({ activeTabId: id });
+          get().askConfirm({
+            title: "Unsaved changes",
+            message: `Close ${tab.title} without saving?`,
+            detail: "Your changes will be lost.",
+            confirmLabel: "Close without saving",
+            danger: true,
+            onConfirm: () => get().closeTab(id, true),
+          });
+          return;
+        }
+        backend().then((b) => b.editRelease(id));
+      }
+      stopTimer(id);
+      lastPaths.delete(id);
       backend().then((b) => b.termClose(id));
       set((s) => {
         const idx = s.tabs.findIndex((t) => t.id === id);
@@ -397,6 +500,8 @@ export const useApp = create<AppStore>((set, get) => {
     },
 
     disconnect(id) {
+      stopTimer(id);
+      patchTab(id, { retry: undefined });
       backend().then((b) => b.termClose(id));
     },
 
@@ -404,14 +509,48 @@ export const useApp = create<AppStore>((set, get) => {
 
     reconnect(id) {
       const t = get().tabs.find((x) => x.id === id);
+      stopTimer(id);
+      if (!t) return;
+      // Come back where we were: the shell's last folder, the browser's last folder.
+      const startDir = (t.kind === "sftp" ? lastPaths.get(id) : t.cwd) ?? t.startDir;
       // A reconnect logs in again rather than reusing a connection that may be gone.
-      if (t) patchTab(id, { connectSeq: t.connectSeq + 1, state: "connecting", error: undefined, info: undefined, reuseConnId: undefined });
+      patchTab(id, {
+        connectSeq: t.connectSeq + 1,
+        state: "connecting",
+        error: undefined,
+        info: undefined,
+        reuseConnId: undefined,
+        startDir,
+        retry: t.retry ? { ...t.retry, at: Date.now() } : undefined,
+      });
+    },
+
+    cancelReconnect(id) {
+      stopTimer(id);
+      patchTab(id, { retry: undefined });
     },
 
     onTabEvent(id, ev) {
+      const schedule = (attempt: number) => {
+        stopTimer(id);
+        const at = Date.now() + retryDelay(attempt);
+        patchTab(id, { retry: { attempt, at } });
+        retryTimers.set(id, setTimeout(() => get().reconnect(id), at - Date.now()));
+      };
       switch (ev.type) {
-        case "state":
-          return patchTab(id, { state: ev.state });
+        case "state": {
+          const t = get().tabs.find((x) => x.id === id);
+          patchTab(id, { state: ev.state });
+          if (!t) return;
+          if (ev.state === "lost" && (t.info?.autoReconnect ?? true)) schedule(1);
+          else if (ev.state === "connected" || ev.state === "disconnected") get().cancelReconnect(id);
+          else if (ev.state === "failed" && t.retry) {
+            const msg = get().tabs.find((x) => x.id === id)?.error?.message ?? "";
+            if (t.retry.attempt < MAX_RETRIES && isRetriable(msg)) schedule(t.retry.attempt + 1);
+            else get().cancelReconnect(id);
+          }
+          return;
+        }
         case "connected": {
           const { type: _t, ...info } = ev;
           return patchTab(id, { info, error: undefined });
@@ -458,6 +597,32 @@ export const useApp = create<AppStore>((set, get) => {
       set({ theme });
     },
 
+    toggleButtonBar() {
+      const on = !get().buttonBar;
+      localStorage.setItem("sshx.buttonBar", on ? "1" : "0");
+      set({ buttonBar: on });
+    },
+    setBroadcast: (on) => set({ broadcast: on }),
+    typeInto(tabId, data) {
+      const ids = get().broadcast ? broadcastTargets(get().tabs) : [tabId];
+      backend().then((b) => ids.forEach((id) => b.termInput(id, data, false)));
+    },
+    saveTreeExtras(patch) {
+      const tree = { ...get().tree, ...patch };
+      set({ tree });
+      backend()
+        .then((b) => b.sessionsSave(tree))
+        .catch((e) => set({ error: `Could not save settings: ${e}` }));
+    },
+    toggleBookmark(target, path) {
+      const list = get().tree.bookmarks ?? [];
+      const hit = list.find((b) => b.target === target && b.path === path);
+      const name = path.split(/[\\/]/).filter(Boolean).pop() || path;
+      get().saveTreeExtras({ bookmarks: hit ? list.filter((b) => b !== hit) : [...list, { id: uuid(), name, path, target }] });
+    },
+    setSessionSnippets(sessionId, snippets) {
+      persist(updateNode(get().tree.nodes, sessionId, (n) => (n.type === "session" ? { ...n, snippets } : n)));
+    },
     toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
     setFindOpen: (findOpen) => set({ findOpen }),
     setError: (error) => set({ error }),

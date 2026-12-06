@@ -7,6 +7,8 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import "@xterm/xterm/css/xterm.css";
 import { backend } from "../api/backend";
 import { useApp, type Tab } from "../store/app";
+import { compileRules, DEFAULT_HIGHLIGHTS } from "../lib/highlight";
+import { Highlighter } from "../lib/termHighlight";
 
 const MAX_SCROLLBACK = 1_000_000;
 
@@ -44,6 +46,9 @@ export function TerminalView({ tab, active, dark }: Props) {
   const term = useRef<Terminal | null>(null);
   const fit = useRef<FitAddon | null>(null);
   const search = useRef<SearchAddon | null>(null);
+  const highlighter = useRef<Highlighter | null>(null);
+  const highlights = useApp((s) => s.tree.highlights);
+  const broadcast = useApp((s) => s.broadcast);
   const [bellFlash, setBellFlash] = useState(false);
   const findOpen = useApp((s) => s.findOpen && active);
   const settings = tab.terminal;
@@ -80,7 +85,12 @@ export function TerminalView({ tab, active, dark }: Props) {
     fit.current = f;
     search.current = s;
 
-    const send = (data: string, binary = false) => backend().then((b) => b.termInput(tab.id, data, binary));
+    // Typing goes through the store so "send to all" reaches every terminal.
+    const send = (data: string, binary = false) =>
+      binary ? backend().then((b) => b.termInput(tab.id, data, true)) : useApp.getState().typeInto(tab.id, data);
+    const hl = new Highlighter(t);
+    hl.setRules(compileRules(useApp.getState().tree.highlights ?? DEFAULT_HIGHLIGHTS));
+    highlighter.current = hl;
     const d1 = t.onData((d) => send(d));
     const d2 = t.onBinary((d) => send(d, true));
     const d3 = t.onResize(({ cols, rows }) => backend().then((b) => b.termResize(tab.id, cols, rows)));
@@ -149,6 +159,8 @@ export function TerminalView({ tab, active, dark }: Props) {
       el.removeEventListener("paste", onPaste, true);
       el.removeEventListener("contextmenu", onContext);
       [d1, d2, d3, d4, d5].forEach((d) => d.dispose());
+      hl.dispose();
+      highlighter.current = null;
       t.dispose();
       if (terminals.get(tab.id) === t) terminals.delete(tab.id);
       term.current = null;
@@ -211,8 +223,18 @@ export function TerminalView({ tab, active, dark }: Props) {
     if (term.current) term.current.options.theme = terminalTheme(dark);
   }, [dark]);
 
+  useEffect(() => {
+    highlighter.current?.setRules(compileRules(highlights ?? DEFAULT_HIGHLIGHTS));
+  }, [highlights]);
+
   return (
     <div className={`terminal-wrap${bellFlash ? " bell" : ""}`} style={{ display: active ? "flex" : "none" }}>
+      {broadcast && (
+        <div className="broadcast-banner" data-testid="broadcast-banner">
+          Typing goes to all connected terminals.{" "}
+          <button className="link small" onClick={() => useApp.getState().setBroadcast(false)}>Stop</button>
+        </div>
+      )}
       {findOpen && <FindBar search={search.current} onClose={() => { useApp.getState().setFindOpen(false); term.current?.focus(); }} />}
       <div className="terminal-host" ref={host} />
     </div>

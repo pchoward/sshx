@@ -3,7 +3,8 @@
 // Usage: tests/e2e/run.sh (sets up Xvfb, D-Bus, an unlocked keyring and the driver).
 
 import { createHmac } from "node:crypto";
-import { mkdtempSync, readFileSync, readdirSync, writeFileSync, existsSync } from "node:fs";
+import net from "node:net";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -25,6 +26,12 @@ writeFileSync(
         session(2, "mfa", { username: "mfauser", auth: { agent: false, password: false, keyboardInteractive: true } }),
         session(3, "legacy", { port: 2222, legacyAlgorithms: true, auth: { agent: false, password: true, keyboardInteractive: false } }),
         session(4, "changed", { auth: { agent: false, password: true, keyboardInteractive: false } }),
+        // Reaches the server's own sshd (127.0.0.1:22 inside the container) through kc-save.
+        session(6, "tunnel", {
+          auth: { agent: false, password: true, keyboardInteractive: false },
+          forwards: [{ id: sid(7), name: "ssh-inside", autoStart: true, kind: "local", bindHost: "127.0.0.1", bindPort: 25432, targetHost: "127.0.0.1", targetPort: 22 }],
+        }),
+        session(5, "via-jump", { host: "127.0.0.1", port: 22, jumpSession: sid(1), auth: { agent: false, password: true, keyboardInteractive: false } }),
       ] },
     ],
   }),
@@ -314,6 +321,7 @@ try {
     await typeInTerminal("cd sub\n");
     await sleep(800);
     await ctrlAltS();
+    await waitFor("file browser shown", async () => (await activeKind()) === "sftp");
     await waitFor("remote pane follows to /srv/fixtures/sub", async () => (await panePath("remote")) === "/srv/fixtures/sub", 8000);
   });
 
@@ -446,6 +454,255 @@ try {
     // Its own file browser (via the cwd probe) must open in the same folder.
     await ctrlAltS();
     await waitFor("browser of the new terminal", async () => (await panePath("remote")) === "/srv/fixtures/sub", 8000);
+    await js(`document.querySelectorAll('.tab-close').forEach(b=>b.click())`);
+    await sleep(500);
+  });
+
+  await test("dropped connection: auto-reconnect returns to the shell's folder", async () => {
+    await openSession("kc-save");
+    await waitConnected();
+    await typeInTerminal("cd /srv/fixtures\n");
+    // Kill the server side of this session without an exit status, well after the last Enter.
+    await typeInTerminal("(sleep 3; kill -9 $PPID) >/dev/null 2>&1 &\n");
+    await waitFor("reconnect countdown", async () => /Reconnecting/.test((await textOf("[data-testid=reconnecting]")) ?? ""), 12000);
+    await shot("8-reconnecting");
+    await waitConnected();
+    await sleep(800);
+    await shot("8b-reconnected");
+    await ctrlAltS();
+    await waitFor("browser back in /srv/fixtures", async () => (await panePath("remote")) === "/srv/fixtures", 8000);
+    await js(`document.querySelectorAll('.tab-close').forEach(b=>b.click())`);
+    await sleep(500);
+  });
+
+  await test("jump host: own host key check per hop, route in the status bar", async () => {
+    await openSession("via-jump");
+    await acceptHostKey(); // 127.0.0.1:22 is new; kc-save's key is already trusted
+    await answerPassword("testpass");
+    await waitConnected();
+    const st = await statusText();
+    if (!/via kc-save/.test(st)) throw new Error("route missing: " + st);
+    await typeInTerminal("cd /srv/fixtures\n");
+    await sleep(800);
+    await ctrlAltS(); // the file browser shares the chained connection
+    await waitFor("browser through the jump host", async () => (await panePath("remote")) === "/srv/fixtures", 8000);
+    await shot("9-jump");
+    await js(`document.querySelectorAll('.tab-close').forEach(b=>b.click())`);
+    await sleep(500);
+  });
+
+  await test("tunnels: saved forward starts on connect, carries traffic, port-in-use error, stop", async () => {
+    const banner = () =>
+      new Promise((resolve, reject) => {
+        const sock = net.connect(25432, "127.0.0.1");
+        sock.setTimeout(8000, () => reject(new Error("no banner")));
+        sock.once("data", (d) => (resolve(d.toString()), sock.destroy()));
+        sock.once("error", reject);
+      });
+    await openSession("tunnel");
+    await answerPassword("testpass");
+    await waitConnected();
+    await js(`document.querySelector('[data-testid=queue-tab-tunnels]').click()`);
+    await waitFor("running tunnel row", async () => /ssh-inside[\s\S]*127\.0\.0\.1:25432/.test((await textOf("[data-testid=tunnels]")) ?? ""));
+    if (!/^SSH-2\.0-/.test(await banner())) throw new Error("no SSH banner through the tunnel");
+    await waitFor("traffic counted", async () => /1 total/.test((await textOf("[data-testid=tunnel-row]")) ?? ""));
+
+    // The same port again from the Add dialog: plain-language error.
+    await js(`document.querySelector('[data-testid=add-tunnel]').click()`);
+    await type(await one("[aria-label='Listen port']"), "25432");
+    await type(await one("[aria-label='Target port']"), "22");
+    await clickText(".modal button", "Start");
+    await waitFor("in-use error", async () => /already in use/.test((await textOf(".modal")) ?? ""));
+    await shot("10-tunnels");
+    await clickText(".modal button", "Cancel");
+
+    // Stop: the port is closed.
+    await js(`[...document.querySelectorAll('[data-testid=tunnel-row]')].find(r=>/ssh-inside/.test(r.innerText)).querySelector('.qactions button:last-child').click()`);
+    await waitFor("port closed", async () => banner().then(() => false, () => true));
+    await js(`document.querySelectorAll('[data-testid=tunnel-row] .qactions button').forEach(b=>b.click())`);
+    await js(`document.querySelector('[data-testid=queue-tab-queued]').click()`);
+    await closeActiveTab();
+  });
+
+  await test("button bar snippet sent to all terminals", async () => {
+    const stamp = Date.now().toString(36);
+    await openSession("kc-save");
+    await waitConnected();
+    await openSession("kc-save");
+    await waitConnected();
+    await sleep(500);
+    if (!(await js(`return !!document.querySelector('[data-testid=buttonbar]')`))) await js(`document.querySelector('[data-testid=toggle-buttonbar]').click()`);
+    await js(`document.querySelector('[data-testid=add-snippet]').click()`);
+    await type(await one(".modal input[placeholder='e.g. Disk usage']"), "mark");
+    await type(await one(".modal textarea"), `touch /tmp/e2e-bc-${stamp}-$$`);
+    await clickText(".modal button", "Save");
+    await js(`document.querySelector('[data-testid=toggle-broadcast]').click()`);
+    await one("[data-testid=broadcast-banner]");
+    await clickText(".buttonbar .snippet", "mark");
+    await sleep(800);
+    await shot("11-broadcast");
+    await js(`document.querySelector('[data-testid=toggle-broadcast]').click()`);
+    await ctrlAltS();
+    await waitFor("file browser", async () => !!(await panePath("remote")));
+    await goPath("remote", "/tmp");
+    await waitRows("remote", "one file per terminal", (n) => n.filter((x) => x.startsWith(`e2e-bc-${stamp}-`)).length === 2);
+    await js(`document.querySelectorAll('.tab-close').forEach(b=>b.click())`);
+    await sleep(500);
+  });
+
+  await test("files: compare and sync, permissions, bookmark", async () => {
+    const stamp = Date.now().toString(36);
+    const dir = `e2e-sync-${stamp}`;
+    const local = mkdtempSync(join(tmpdir(), "sshx-sync-"));
+    mkdirSync(join(local, "sub"));
+    writeFileSync(join(local, "a.txt"), "alpha\n");
+    writeFileSync(join(local, "sub", "b.txt"), "beta\n");
+    await ensureSftp();
+    await goPath("remote", "/tmp");
+    await key("remote", "F7");
+    await one(`${pane("remote")} .file-row.creating input`);
+    await commitInline(`${pane("remote")} .file-row.creating input`, dir);
+    await waitRows("remote", "sync folder", (n) => n.includes(dir));
+    await goPath("remote", `/tmp/${dir}`);
+    await goPath("local", local);
+
+    // Compare: 3 differences (a.txt, sub, sub/b.txt); sync uploads through the queue.
+    const before = await queueCount("done");
+    await js(`document.querySelector('[data-testid=open-sync]').click()`);
+    await js(`document.querySelector('[data-testid=sync-compare]').click()`);
+    await one("[data-testid=sync-list]");
+    const rows = await js(`return document.querySelectorAll('[data-testid=sync-list] .sync-row:not(.head)').length`);
+    if (rows !== 3) throw new Error(`expected 3 differences, got ${rows}`);
+    await shot("12-sync-preview");
+    await js(`document.querySelector('[data-testid=sync-run]').click()`);
+    await waitTransfersDone(before + 2);
+    await waitRows("remote", "synced files", (n) => n.includes("a.txt") && n.includes("sub"));
+
+    // Second compare: nothing left to do.
+    await js(`document.querySelector('[data-testid=open-sync]').click()`);
+    await js(`document.querySelector('[data-testid=sync-compare]').click()`);
+    await waitFor("in sync", async () => /already in sync/.test((await textOf(".modal")) ?? ""));
+    await clickText(".modal button", "Cancel");
+
+    // Permissions: a.txt → 600.
+    await selectRow("remote", "a.txt");
+    await js(
+      `const r=[...document.querySelectorAll(arguments[0]+' .file-row')].find(r=>r.dataset.name==='a.txt');
+       r.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,clientX:200,clientY:200}))`,
+      pane("remote"),
+    );
+    await clickText(".menu button", "Permissions…");
+    await one("[data-testid=perm-grid]");
+    await js(
+      `const i=document.querySelector('.modal input[aria-label=Octal]');
+       const set=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;
+       set.call(i,'600'); i.dispatchEvent(new Event('input',{bubbles:true}))`,
+    );
+    await shot("13-permissions");
+    await js(`document.querySelector('[data-testid=perm-apply]').click()`);
+    await waitFor("mode rw-------", async () =>
+      /rw-------/.test(await js(`return [...document.querySelectorAll(arguments[0]+' .file-row')].find(r=>r.dataset.name==='a.txt').innerText`, pane("remote"))),
+    );
+
+    // Bookmark this folder, leave, come back through the menu.
+    await js(`document.querySelector(arguments[0]+' .filelist').dispatchEvent(new KeyboardEvent('keydown',{key:'d',code:'KeyD',ctrlKey:true,bubbles:true}))`, pane("remote"));
+    await waitFor("bookmark on", async () => !!(await $(`${pane("remote")} [data-testid=bookmarks].on`)).length);
+    await goPath("remote", "/tmp");
+    await js(`document.querySelector(arguments[0]+' [data-testid=bookmarks]').click()`, pane("remote"));
+    await js(`[...document.querySelectorAll('.menu button')].find(b=>b.innerText.endsWith(arguments[0])).click()`, `— /tmp/${dir}`);
+    await waitFor("back at the bookmark", async () => (await panePath("remote")) === `/tmp/${dir}`);
+    await js(`document.querySelector(arguments[0]+' .filelist').dispatchEvent(new KeyboardEvent('keydown',{key:'d',code:'KeyD',ctrlKey:true,bubbles:true}))`, pane("remote"));
+    await js(`document.querySelectorAll('.tab-close').forEach(b=>b.click())`);
+    await sleep(500);
+  });
+
+  await test("editor: save, conflict on a server change, sudo save, external editor uploads", async () => {
+    const stamp = Date.now().toString(36);
+    const name = `e2e-edit-${stamp}.txt`;
+    const file = `/tmp/${name}`;
+    const ed = ".pane[style*=flex] [data-testid=editor]";
+    const editorText = () => js(`const e=document.querySelector(arguments[0]);return e&&e.sshxEditor?e.sshxEditor.getValue():null`, ed);
+    const setEditorText = (t) => js(`document.querySelector(arguments[0]).sshxEditor.setValue(arguments[1])`, ed, t);
+    const banner = () => js(`const b=document.querySelector('.pane[style*=flex] [data-testid=editor-banner]');return b?b.dataset.kind:null`);
+    const typeVisible = async (s) => type(await one(".pane[style*=flex] .xterm-helper-textarea"), s);
+    const activate = (title) =>
+      js(
+        `const t=[...document.querySelectorAll('.tab')].find(t=>t.querySelector('.tab-title').innerText===arguments[0]);
+         t.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,button:0}));
+         window.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,button:0}))`,
+        title,
+      );
+
+    await openSession("kc-save");
+    await waitConnected();
+    await sleep(300);
+    const termTitle = await textOf(".tab.active .tab-title");
+    await typeVisible(`printf 'one\\ntwo\\n' > ${file}\n`);
+    await sleep(500);
+    await ctrlAltS();
+    await waitFor("file browser", async () => !!(await panePath("remote")));
+    await goPath("remote", "/tmp");
+    await waitRows("remote", "test file", (n) => n.includes(name));
+    await selectRow("remote", name);
+    await key("remote", "F4");
+    await waitFor("editor shows the file", async () => (await editorText()) === "one\ntwo\n", 20000);
+
+    // Edit and save.
+    await setEditorText("one\ntwo\nthree\n");
+    await waitFor("unsaved mark", async () => !!(await $(".tab.active .tab-dirty")).length);
+    await shot("14-editor");
+    await js(`document.querySelector('.pane[style*=flex] [data-testid=editor-save]').click()`);
+    await waitFor("saved", async () => !(await $(".tab.active .tab-dirty")).length);
+
+    // Someone changes the file on the server: saving asks first; Overwrite wins.
+    await activate(termTitle);
+    await sleep(300);
+    await typeVisible(`sleep 1; echo server >> ${file}\n`);
+    await sleep(1800);
+    await activate(name);
+    await setEditorText("mine\n");
+    await js(`document.querySelector('.pane[style*=flex] [data-testid=editor-save]').click()`);
+    await waitFor("conflict banner", async () => (await banner()) === "changed");
+    await clickText(".pane[style*=flex] [data-testid=editor-banner] button", "Overwrite");
+    await waitFor("saved over it", async () => !(await $(".tab.active .tab-dirty")).length);
+    await clickText(".pane[style*=flex] .editor-bar button", "Reload");
+    await waitFor("server has my text", async () => (await editorText()) === "mine\n");
+
+    // A root-owned file: permission denied → sudo through the terminal.
+    // Back to the file browser (it has the terminal's title, so pick it by its icon).
+    await js(`[...document.querySelectorAll('.tab')].find(t=>t.querySelector('[aria-label="File browser"]')).dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,button:0}));window.dispatchEvent(new PointerEvent('pointerup',{bubbles:true}))`);
+    await goPath("remote", "/srv/rootedit");
+    await waitRows("remote", "root-owned file", (n) => n.includes("app.conf"));
+    await selectRow("remote", "app.conf");
+    await key("remote", "F4");
+    await waitFor("root file in editor", async () => /^setting=/.test((await editorText()) ?? ""), 20000);
+    await setEditorText(`setting=${stamp}\n`);
+    await js(`document.querySelector('.pane[style*=flex] [data-testid=editor-save]').click()`);
+    await waitFor("denied banner", async () => (await banner()) === "denied");
+    await shot("15-editor-denied");
+    await js(`document.querySelector('.pane[style*=flex] [data-testid=editor-sudo]').click()`);
+    await waitFor("terminal shown for sudo", async () => (await textOf(".tab.active .tab-title")) === termTitle);
+    await sleep(1500);
+    await typeVisible("testpass\n"); // sudo's password prompt (harmless if sudo didn't ask)
+    await activate("app.conf");
+    await waitFor("saved with sudo", async () => /Saved with sudo/.test((await textOf(".pane[style*=flex] [data-testid=editor-banner]")) ?? ""), 20000);
+    await clickText(".pane[style*=flex] .editor-bar button", "Reload");
+    await waitFor("root file changed", async () => (await editorText()) === `setting=${stamp}\n`);
+    const mode = await js(`return [...document.querySelectorAll('.file-row')].find(r=>r.dataset.name==='app.conf')?.innerText ?? ''`);
+    if (mode && !/root/.test(mode)) throw new Error("owner changed: " + mode);
+
+    // External editor: a fake editor appends a line; the change is uploaded.
+    await js(`localStorage.setItem('sshx.externalEditor', arguments[0])`, `sh -c 'sleep 1; printf external >> "$0"' {file}`);
+    await activate(name);
+    await clickText(".pane[style*=flex] .editor-bar button", "Open in external editor");
+    await js(`document.querySelector('[data-testid=queue-tab-editing]').click()`);
+    await waitFor("uploaded once", async () => (await js(`const r=document.querySelector('[data-testid=watch-row]');return r?Number(r.dataset.uploads):0`)) >= 1, 20000);
+    await shot("16-external-editing");
+    await clickText(".pane[style*=flex] .editor-bar button", "Reload");
+    await waitFor("server has the external edit", async () => (await editorText()) === "mine\nexternal");
+    await clickText("[data-testid=watch-row] button", "Stop");
+    await waitFor("watch stopped", async () => !(await $("[data-testid=watch-row]")).length);
+    await js(`localStorage.removeItem('sshx.externalEditor')`);
     await js(`document.querySelectorAll('.tab-close').forEach(b=>b.click())`);
     await sleep(500);
   });

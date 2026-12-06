@@ -3,6 +3,8 @@
 // the per-file "already exists" dialog.
 
 import { useEffect, useState } from "react";
+import { useWatches } from "../store/watches";
+import { EditorCommandDialog, WatchesView } from "./WatchesView";
 import type { ConflictChoice, QueueItem, QueueSettings } from "../api/types";
 import { baseName, formatDate, formatEta, formatSize } from "../lib/files";
 import { itemsFor, nextConflict, remaining, useQueue, type QueueTab } from "../store/queue";
@@ -10,6 +12,8 @@ import { useApp } from "../store/app";
 import { findNode } from "../lib/tree";
 import { Modal } from "./Dialogs";
 import { IconChevron, IconDownload, IconUpload } from "./Icons";
+import { AddTunnelDialog, TunnelsView } from "./TunnelsPanel";
+import { useTunnels } from "../store/tunnels";
 
 const MAX_ROWS = 500;
 
@@ -17,8 +21,15 @@ export function QueuePanel() {
   const q = useQueue();
   useEffect(() => {
     useQueue.getState().init();
+    useTunnels.getState().init();
+    useWatches.getState().init();
   }, []);
   const [showSettings, setShowSettings] = useState(false);
+  const [addTunnel, setAddTunnel] = useState(false);
+  const tunnelsUp = useTunnels((s) => s.list.filter((t) => t.running).length);
+  const watching = useWatches((s) => s.list.length);
+  const [editorCmd, setEditorCmd] = useState(false);
+  const activeConn = useApp((s) => s.tabs.find((t) => t.id === s.activeTabId)?.info?.connId);
 
   const queued = itemsFor(q.items, "queued");
   const failed = itemsFor(q.items, "failed");
@@ -39,6 +50,8 @@ export function QueuePanel() {
             ["failed", `Failed (${failed.length})`],
             ["done", `Successful (${done.length})`],
             ["log", "Log"],
+            ["tunnels", tunnelsUp ? `Tunnels (${tunnelsUp})` : "Tunnels"],
+            ["editing", watching ? `Editing (${watching})` : "Editing"],
           ] as [QueueTab, string][]
         ).map(([t, label]) => (
           <button
@@ -84,6 +97,12 @@ export function QueuePanel() {
       {q.open && q.tab === "done" && done.length > 0 && (
         <button className="link small" onClick={() => q.clear(["done", "skipped"])}>Clear successful</button>
       )}
+      {q.open && q.tab === "tunnels" && (
+        <button className="link small" data-testid="add-tunnel" onClick={() => setAddTunnel(true)}>Add tunnel…</button>
+      )}
+      {q.open && q.tab === "editing" && (
+        <button className="link small" onClick={() => setEditorCmd(true)}>External editor…</button>
+      )}
       {q.settings?.speedLimitKib ? <span className="muted small">limit {formatSize(q.settings.speedLimitKib * 1024)}/s</span> : null}
       <button className="link small" onClick={() => setShowSettings(true)}>Settings…</button>
     </div>
@@ -94,7 +113,11 @@ export function QueuePanel() {
       {head}
       {q.open && (
         <div className="queue-body">
-          {q.tab === "log" ? (
+          {q.tab === "editing" ? (
+            <WatchesView />
+          ) : q.tab === "tunnels" ? (
+            <TunnelsView onAdd={() => setAddTunnel(true)} />
+          ) : q.tab === "log" ? (
             <QueueLog />
           ) : (
             <QueueList tab={q.tab} items={q.tab === "queued" ? queued : q.tab === "failed" ? failed : done} />
@@ -103,6 +126,8 @@ export function QueuePanel() {
       )}
       {showSettings && q.settings && <SettingsDialog settings={q.settings} onClose={() => setShowSettings(false)} />}
       <QueueConflictDialog />
+      {editorCmd && <EditorCommandDialog onClose={() => setEditorCmd(false)} />}
+      {addTunnel && <AddTunnelDialog connId={activeConn} onClose={() => setAddTunnel(false)} />}
     </div>
   );
 }

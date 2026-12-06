@@ -40,6 +40,8 @@ export interface FsSource {
   dirSize(path: string, opId: string): Promise<DirSize>;
   /** Places for the drop-down (home, drives). */
   places?: { label: string; path: string }[];
+  /** Bookmarks key: null = this computer, "user@host:port" = a server. */
+  bookmarkKey: string | null;
 }
 
 /** Files dragged from a pane. */
@@ -68,6 +70,8 @@ interface Props {
   send?: PaneAction;
   /** Extra context-menu entries (e.g. "Download to…", "Open terminal here"). */
   actions?: PaneAction[];
+  /** F4: edit the selected files. */
+  edit?: PaneAction;
   onDropFiles: (drag: FilesDrag, targetSide: Side, dir: string) => void;
   onPathChange?: (path: string) => void;
   /** External navigation (follow terminal, Ctrl+Alt+S); seq makes repeats count. */
@@ -111,12 +115,16 @@ export function FilePane(p: Props) {
   const [busy, setBusy] = useState<Busy | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [menu, setMenu] = useState<Menu | null>(null);
+  const [bmMenu, setBmMenu] = useState<Menu | null>(null);
+  const allBookmarks = useApp((s) => s.tree.bookmarks);
+  const bookmarks = (allBookmarks ?? []).filter((b) => b.target === src.bookmarkKey);
   const [scroll, setScroll] = useState({ top: 0, height: 400 });
   const listRef = useRef<HTMLDivElement>(null);
   const typeahead = useRef({ text: "", at: 0 });
   const loadSeq = useRef(0);
 
   const path = listing?.path ?? "";
+  const marked = bookmarks.some((b) => b.path === path);
 
   const load = useCallback(
     async (to: string, opts: { push?: boolean; keepSelection?: boolean; select?: string } = {}) => {
@@ -363,9 +371,14 @@ export function FilePane(p: Props) {
     if (k === "Delete") return handled(), askDelete();
     if (k === "F5" && p.send && selPaths.length) return handled(), p.send.run(selPaths, selEntries);
     if (k === "F7") return handled(), setCreating(true);
+    if (k === "F4" && p.edit) {
+      const files = selEntries.filter((x) => !isDirLike(x));
+      return handled(), files.length && p.edit.run(files.map((x) => x.path), files);
+    }
     if (k === "Tab" && p.onSwitchPane && !e.ctrlKey) return handled(), p.onSwitchPane();
     if ((e.ctrlKey || e.metaKey) && e.code === "KeyA") return handled(), setSelected(new Set(order));
     if ((e.ctrlKey || e.metaKey) && e.code === "KeyR") return handled(), refresh();
+    if ((e.ctrlKey || e.metaKey) && e.code === "KeyD") return handled(), path && useApp.getState().toggleBookmark(src.bookmarkKey, path);
     if ((e.ctrlKey || e.metaKey) && e.code === "KeyL") return handled(), setEditingPath(true);
     if (k === "Escape") return handled(), setSelected(new Set());
     // Type to jump to a name.
@@ -499,6 +512,17 @@ export function FilePane(p: Props) {
         )}
         <button className="icon" title="Refresh (Ctrl+R)" onClick={refresh}>
           {loading ? <span className="spinner" /> : <IconRefresh />}
+        </button>
+        <button
+          className={`icon bookmark${marked ? " on" : ""}`}
+          title="Bookmarks (Ctrl+D bookmarks this folder)"
+          data-testid="bookmarks"
+          onClick={(e) => {
+            const r = e.currentTarget.getBoundingClientRect();
+            setBmMenu({ x: r.left, y: r.bottom + 2, onRow: false });
+          }}
+        >
+          {marked ? "★" : "☆"}
         </button>
       </div>
       <div className="pane-tools">
@@ -692,6 +716,17 @@ export function FilePane(p: Props) {
         )}
       </div>
 
+      {bmMenu && (
+        <FileMenu
+          menu={bmMenu}
+          close={() => setBmMenu(null)}
+          items={[
+            { label: marked ? "Remove bookmark for this folder" : "Bookmark this folder (Ctrl+D)", run: () => path && useApp.getState().toggleBookmark(src.bookmarkKey, path) },
+            null,
+            ...bookmarks.map((b) => ({ label: `${b.name} — ${b.path}`, run: () => go(b.path) })),
+          ]}
+        />
+      )}
       {menu && (
         <FileMenu
           menu={menu}

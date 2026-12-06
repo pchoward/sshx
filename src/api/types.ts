@@ -40,6 +40,21 @@ export interface SessionConfig {
   keepaliveSecs: number;
   terminal: TerminalSettings;
   logging: LogSettings;
+  /** Reach this server through another saved session (chains allowed). */
+  jumpSession: Uuid | null;
+  /** SOCKS5 / HTTP proxy for this server or its first jump host. */
+  proxy: ProxySettings | null;
+  autoReconnect: boolean;
+  forwards: SavedForward[];
+  snippets: Snippet[];
+}
+
+export interface ProxySettings {
+  kind: "socks5" | "http";
+  host: string;
+  port: number;
+  /** Empty = no login; the password is in the keychain. */
+  username: string;
 }
 
 export interface Folder {
@@ -55,9 +70,40 @@ export type TreeNode = Folder | SessionConfig;
 export interface SessionTree {
   version: number;
   nodes: TreeNode[];
+  /** Button bar entries for every session. */
+  snippets?: Snippet[];
+  /** Highlighting rules; absent = built-in defaults. */
+  highlights?: HighlightRule[] | null;
+  bookmarks?: Bookmark[];
 }
 
-export type TabState = "connecting" | "authenticating" | "connected" | "disconnected" | "failed";
+/** A folder bookmark; target null = this computer, else "user@host:port". */
+export interface Bookmark {
+  id: Uuid;
+  name: string;
+  path: string;
+  target: string | null;
+}
+
+export interface Snippet {
+  id: Uuid;
+  name: string;
+  /** Line breaks are sent as Enter. */
+  text: string;
+  /** Press Enter after the text. */
+  enter: boolean;
+}
+
+export interface HighlightRule {
+  id: Uuid;
+  pattern: string;
+  color: string;
+  caseSensitive: boolean;
+  enabled: boolean;
+}
+
+/** "lost": the connection dropped by itself (not exit / close). */
+export type TabState = "connecting" | "authenticating" | "connected" | "disconnected" | "lost" | "failed";
 
 /** What a connection reports; shared by every tab on it. */
 export interface ConnInfo {
@@ -74,6 +120,9 @@ export interface ConnInfo {
   mac: string | null;
   keepaliveSecs: number;
   sessionId: Uuid | null;
+  /** "via bastion", "via SOCKS5 proxy p:1080 → bastion"; null when direct. */
+  route: string | null;
+  autoReconnect: boolean;
 }
 
 export type TabEvent =
@@ -115,7 +164,8 @@ export type PromptAnswer =
   | { kind: "responses"; values: string[] }
   | { kind: "ack" };
 
-export type TabKind = "terminal" | "sftp";
+/** `editor` tabs are UI-only: they use a connection that a terminal or file browser opened. */
+export type TabKind = "terminal" | "sftp" | "editor";
 
 export interface ConnectRequest {
   tabId: string;
@@ -133,6 +183,7 @@ export interface ConnectRequest {
 export interface SecretStatus {
   password: boolean;
   passphrase: boolean;
+  proxyPassword: boolean;
 }
 
 export interface AppInfo {
@@ -260,4 +311,128 @@ export interface QueueProgress {
 export interface CmdError {
   message: string;
   detail: string;
+  /** `denied`: permission denied (sudo may help); `changed`: the file changed on the server. */
+  code?: "denied" | "changed";
+}
+
+// ---- editing remote files ----
+/** What a file looked like on the server (for "changed since you opened it"). */
+export interface Stamp {
+  size: number;
+  mtime: number | null;
+}
+export interface EditFile {
+  /** Real path (links resolved). */
+  path: string;
+  text: string;
+  bom: boolean;
+  stamp: Stamp;
+}
+export interface SudoStage {
+  tmp: string;
+  /** Line to type into a terminal (ends with Enter). */
+  command: string;
+}
+export type WatchState = "watching" | "uploading" | "conflict" | "error";
+/** A remote file open in an external editor. */
+export interface WatchView {
+  id: string;
+  connId: string;
+  server: string;
+  remote: string;
+  local: string;
+  state: WatchState;
+  message: string | null;
+  uploads: number;
+  lastUpload: number | null;
+}
+
+// ---- port forwarding ----
+export type ForwardKind = "local" | "remote" | "dynamic";
+export interface ForwardSpec {
+  kind: ForwardKind;
+  bindHost: string;
+  bindPort: number;
+  targetHost: string;
+  targetPort: number;
+}
+/** A forward saved in a session (flattened spec). */
+export interface SavedForward extends ForwardSpec {
+  id: Uuid;
+  name: string;
+  autoStart: boolean;
+}
+export interface TunnelView {
+  id: string;
+  connId: string;
+  server: string;
+  sessionId: Uuid | null;
+  savedId: Uuid | null;
+  name: string;
+  spec: ForwardSpec;
+  description: string;
+  boundPort: number;
+  running: boolean;
+  error: string | null;
+  active: number;
+  total: number;
+  failed: number;
+  sent: number;
+  received: number;
+  lastError: string | null;
+}
+
+// ---- chmod / chown ----
+/** Bits to set and to clear; others stay as they are. */
+export interface ModeChange {
+  set: number;
+  clear: number;
+}
+export type Recurse = "none" | "all" | "filesOnly" | "dirsOnly";
+export interface AttrRequest {
+  mode: ModeChange | null;
+  owner: string | null;
+  group: string | null;
+  recurse: Recurse;
+}
+export interface ChangeReport {
+  changed: number;
+  skipped: number;
+  failed: number;
+  errors: [string, string][];
+}
+
+// ---- folder compare / sync ----
+export type SyncMode = "update" | "mirror";
+export interface SyncOptions {
+  mode: SyncMode;
+  compare: "sizeAndTime" | "sizeOnly";
+  toleranceSecs: number;
+  includeHidden: boolean;
+}
+export interface SyncMeta {
+  isDir: boolean;
+  size: number;
+  mtime: number | null;
+  perms: number | null;
+}
+export type SyncActionKind = "create" | "update" | "delete" | "keep";
+export interface SyncAction {
+  path: string;
+  kind: SyncActionKind;
+  isDir: boolean;
+  src: SyncMeta | null;
+  dst: SyncMeta | null;
+  reason: string;
+}
+export interface SyncPreview {
+  syncId: string;
+  actions: SyncAction[];
+  same: number;
+  skipped: string[];
+}
+export interface SyncApplied {
+  deleted: number;
+  deleteErrors: [string, string][];
+  plan: PlanSummary | null;
 }

@@ -1,10 +1,10 @@
 // Toolbar (quick connect + actions), tab bar, status bar and per-tab overlays.
 
-import { useState } from "react";
-import { useApp, type Tab } from "../store/app";
+import { useEffect, useState } from "react";
+import { MAX_RETRIES, useApp, type Tab } from "../store/app";
 import { parseTarget } from "../lib/tree";
 import { beginPointerDrag, consumeDragClick, useDrag } from "../lib/drag";
-import { IconFiles, IconPlay, IconRecord, IconRefresh, IconSearch, IconSidebar, IconStop, IconTheme } from "./Icons";
+import { IconBroadcast, IconButtons, IconFiles, IconPlay, IconRecord, IconRefresh, IconSearch, IconSidebar, IconStop, IconTheme } from "./Icons";
 
 export function Toolbar() {
   const [host, setHost] = useState("");
@@ -13,6 +13,8 @@ export function Toolbar() {
   const a = useApp.getState();
   const active = useApp((s) => s.tabs.find((t) => t.id === s.activeTabId));
   const theme = useApp((s) => s.theme);
+  const buttonBar = useApp((s) => s.buttonBar);
+  const broadcast = useApp((s) => s.broadcast);
 
   const go = () => {
     const t = parseTarget(host, user, Number(port) || 22);
@@ -64,6 +66,24 @@ export function Toolbar() {
       >
         <IconRecord on={!!active?.logPath} />
       </button>
+      <button
+        className={`icon${buttonBar ? " on" : ""}`}
+        title={buttonBar ? "Hide the button bar" : "Show the button bar (snippets)"}
+        aria-pressed={buttonBar}
+        data-testid="toggle-buttonbar"
+        onClick={() => a.toggleButtonBar()}
+      >
+        <IconButtons />
+      </button>
+      <button
+        className={`icon${broadcast ? " on danger" : ""}`}
+        title={broadcast ? "Stop sending to all terminals" : "Send typing to all connected terminals"}
+        aria-pressed={broadcast}
+        data-testid="toggle-broadcast"
+        onClick={() => a.setBroadcast(!broadcast)}
+      >
+        <IconBroadcast />
+      </button>
       <button className="icon" title="Find in scrollback (Ctrl+Shift+F)" disabled={!active || active.kind !== "terminal"} onClick={() => a.setFindOpen(true)}><IconSearch /></button>
       <button
         className="icon"
@@ -81,6 +101,7 @@ const stateLabel: Record<Tab["state"], string> = {
   authenticating: "Authenticating…",
   connected: "Connected",
   disconnected: "Disconnected",
+  lost: "Connection lost",
   failed: "Failed",
 };
 
@@ -136,11 +157,13 @@ export function TabBar() {
             startDrag(e, t.id, t.title);
           }}
           onClick={() => consumeDragClick()}
-          title={`${t.title} — ${t.kind === "sftp" ? "files, " : ""}${stateLabel[t.state]}`}
+          title={t.kind === "editor" ? `${t.edit?.path}${t.dirty ? " (unsaved)" : ""}` : `${t.title} — ${t.kind === "sftp" ? "files, " : ""}${stateLabel[t.state]}`}
         >
           <span className={`dot ${t.state}`} />
           {t.kind === "sftp" && <span className="tab-kind" aria-label="File browser"><IconFiles /></span>}
+          {t.kind === "editor" && <span className="tab-kind" aria-label="Editor">✎</span>}
           <span className="tab-title">{t.title}</span>
+          {t.dirty && <span className="tab-dirty" title="Unsaved changes">●</span>}
           {t.logPath && <span className="rec" title={`Logging to ${t.logPath}`}>●</span>}
           <button className="tab-close" title="Close" onPointerDown={(e) => e.stopPropagation()} onClick={() => a.closeTab(t.id)}>×</button>
         </div>
@@ -173,6 +196,7 @@ export function StatusBar() {
         </span>
       )}
       {i && i.keepaliveSecs > 0 && <span className="muted">keepalive {i.keepaliveSecs}s</span>}
+      {i?.route && <span className="muted" data-testid="route" title={i.route}>{i.route}</span>}
       {i?.legacyAlgorithms && <span className="warn" title="This session allows weak legacy algorithms">⚠ legacy algorithms allowed</span>}
       {tab.logPath && <span className="rec" title={tab.logPath}>● logging</span>}
       <span className="spacer" />
@@ -193,9 +217,12 @@ export function TabOverlay({ tab }: { tab: Tab }) {
   if (tab.state === "connecting" || tab.state === "authenticating") {
     return <div className="overlay subtle"><div className="spinner" /> {stateLabel[tab.state]}</div>;
   }
+  if (tab.retry) return <Reconnecting tab={tab} />;
   return (
     <div className={`overlay card ${tab.state}`}>
-      <div className="overlay-title">{tab.error ? tab.error.message : "The connection was closed."}</div>
+      <div className="overlay-title">
+        {tab.error ? tab.error.message : tab.state === "lost" ? "The connection was lost." : "The connection was closed."}
+      </div>
       {tab.error?.detail && (
         <details open={open} onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)}>
           <summary>Technical details</summary>
@@ -209,3 +236,31 @@ export function TabOverlay({ tab }: { tab: Tab }) {
     </div>
   );
 }
+
+/** Auto-reconnect countdown over a tab whose connection dropped. */
+function Reconnecting({ tab }: { tab: Tab }) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 250);
+    return () => clearInterval(t);
+  }, []);
+  const a = useApp.getState();
+  const r = tab.retry!;
+  const secs = Math.max(0, Math.ceil((r.at - now) / 1000));
+  const busy = tab.state === "connecting" || tab.state === "authenticating";
+  return (
+    <div className="overlay card lost" data-testid="reconnecting">
+      <div className="overlay-title">The connection was lost.</div>
+      <p>
+        {busy ? "Reconnecting…" : `Reconnecting in ${secs} s`} (attempt {r.attempt} of {MAX_RETRIES})
+        {tab.error && !busy ? <span className="muted"> · last try: {tab.error.message}</span> : null}
+      </p>
+      <div className="overlay-actions">
+        <button className="primary" disabled={busy} onClick={() => a.reconnect(tab.id)}>Reconnect now</button>
+        <button onClick={() => a.cancelReconnect(tab.id)}>Stop</button>
+        <button onClick={() => a.closeTab(tab.id)}>Close tab</button>
+      </div>
+    </div>
+  );
+}
+

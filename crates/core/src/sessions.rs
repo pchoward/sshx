@@ -51,7 +51,78 @@ pub struct SessionConfig {
     pub keepalive_secs: u32,
     pub terminal: TerminalSettings,
     pub logging: LogSettings,
+    /// Reach this server through another saved session (which may have its
+    /// own jump host: a ProxyJump chain).
+    pub jump_session: Option<Uuid>,
+    /// SOCKS5 / HTTP proxy for reaching this server, or its first jump host.
+    /// The password is in the keychain.
+    pub proxy: Option<ProxySettings>,
+    /// Reconnect by itself when the connection drops (not after `exit`).
+    pub auto_reconnect: bool,
+    /// Port forwards saved with the session.
+    pub forwards: Vec<SavedForward>,
+    /// Button bar entries shown only for this session.
+    pub snippets: Vec<Snippet>,
 }
+
+/// A button-bar entry: text typed into the terminal.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Snippet {
+    pub id: Uuid,
+    pub name: String,
+    /// Sent as typed; line breaks are sent as Enter.
+    pub text: String,
+    /// Press Enter after the text.
+    pub enter: bool,
+}
+
+/// Colour terminal text matching a regular expression (display only).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct HighlightRule {
+    pub id: Uuid,
+    pub pattern: String,
+    /// CSS colour, e.g. `#e5534b`.
+    pub color: String,
+    pub case_sensitive: bool,
+    pub enabled: bool,
+}
+
+/// A port forward saved in a session; `auto_start` ones start on connect.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SavedForward {
+    pub id: Uuid,
+    pub name: String,
+    pub auto_start: bool,
+    #[serde(flatten)]
+    pub spec: crate::tunnel::ForwardSpec,
+}
+
+impl Default for SavedForward {
+    fn default() -> Self {
+        Self {
+            id: Uuid::new_v4(),
+            name: String::new(),
+            auto_start: true,
+            spec: Default::default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ProxySettings {
+    pub kind: crate::proxy::ProxyKind,
+    pub host: String,
+    pub port: u16,
+    /// Empty = no login.
+    pub username: String,
+}
+
+/// Longest jump chain followed (a loop in the settings stops here too).
+pub const MAX_JUMPS: usize = 8;
 
 impl Default for SessionConfig {
     fn default() -> Self {
@@ -66,6 +137,11 @@ impl Default for SessionConfig {
             keepalive_secs: 30,
             terminal: TerminalSettings::default(),
             logging: LogSettings::default(),
+            jump_session: None,
+            proxy: None,
+            auto_reconnect: true,
+            forwards: Vec::new(),
+            snippets: Vec::new(),
         }
     }
 }
@@ -164,6 +240,26 @@ impl Default for LogSettings {
 pub struct SessionTree {
     pub version: u32,
     pub nodes: Vec<Node>,
+    /// Button bar entries shown for every session.
+    #[serde(default)]
+    pub snippets: Vec<Snippet>,
+    /// Highlighting rules for all terminals; `None` = the built-in defaults.
+    #[serde(default)]
+    pub highlights: Option<Vec<HighlightRule>>,
+    /// Folder bookmarks of the file browser.
+    #[serde(default)]
+    pub bookmarks: Vec<Bookmark>,
+}
+
+/// A bookmarked folder: on this computer (`target` = None) or on a server
+/// (`user@host:port`, shared by every session to that server).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Bookmark {
+    pub id: Uuid,
+    pub name: String,
+    pub path: String,
+    pub target: Option<String>,
 }
 
 impl SessionTree {
@@ -183,6 +279,31 @@ impl SessionTree {
             None
         }
         walk(&self.nodes, id)
+    }
+
+    /// The hops to connect through for `target`, first hop first, ending
+    /// with `target` itself. Errors name the problem in plain language.
+    pub fn route(&self, target: &SessionConfig) -> Result<Vec<SessionConfig>, String> {
+        let mut chain = vec![target.clone()];
+        let mut cur = target.jump_session;
+        while let Some(id) = cur {
+            if chain.iter().any(|s| s.id == id) {
+                return Err(format!("The jump hosts of \"{}\" form a loop", target.name));
+            }
+            if chain.len() > MAX_JUMPS {
+                return Err(format!("More than {MAX_JUMPS} jump hosts"));
+            }
+            let hop = self.find_session(id).ok_or_else(|| {
+                format!(
+                    "The jump host of \"{}\" no longer exists",
+                    chain.last().unwrap().name
+                )
+            })?;
+            cur = hop.jump_session;
+            chain.push(hop.clone());
+        }
+        chain.reverse();
+        Ok(chain)
     }
 
     pub fn session_ids(&self) -> Vec<Uuid> {
@@ -221,6 +342,7 @@ impl SessionStore {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(SessionTree {
                 version: 1,
                 nodes: Vec::new(),
+                ..Default::default()
             }),
             Err(e) => Err(e),
         }
@@ -257,6 +379,7 @@ mod tests {
                 expanded: true,
                 children: vec![Node::Session(s)],
             })],
+            ..Default::default()
         }
     }
 
@@ -274,6 +397,48 @@ mod tests {
     }
 
     #[test]
+    fn jump_routes_and_loops() {
+        let mut a = SessionConfig {
+            name: "a".into(),
+            ..Default::default()
+        };
+        let mut b = SessionConfig {
+            name: "b".into(),
+            ..Default::default()
+        };
+        let mut c = SessionConfig {
+            name: "c".into(),
+            ..Default::default()
+        };
+        c.jump_session = Some(b.id);
+        b.jump_session = Some(a.id);
+        let tree = |a: &SessionConfig, b: &SessionConfig, c: &SessionConfig| SessionTree {
+            version: 1,
+            nodes: vec![
+                Node::Session(a.clone()),
+                Node::Session(b.clone()),
+                Node::Session(c.clone()),
+            ],
+            ..Default::default()
+        };
+        let t = tree(&a, &b, &c);
+        let names: Vec<_> = t.route(&c).unwrap().into_iter().map(|s| s.name).collect();
+        assert_eq!(names, ["a", "b", "c"]);
+        assert_eq!(t.route(&a).unwrap().len(), 1);
+
+        a.jump_session = Some(c.id);
+        let t = tree(&a, &b, &c);
+        assert!(t.route(&c).unwrap_err().contains("loop"));
+
+        a.jump_session = Some(Uuid::new_v4());
+        let t = tree(&a, &b, &c);
+        assert_eq!(
+            t.route(&c).unwrap_err(),
+            "The jump host of \"a\" no longer exists"
+        );
+    }
+
+    #[test]
     fn missing_fields_take_defaults() {
         let json = r#"{"version":1,"nodes":[{"type":"session","id":"7d2c1c64-5b0a-4a51-9a8e-4a3d1c1e2f00","host":"h"}]}"#;
         let t: SessionTree = serde_json::from_str(json).unwrap();
@@ -281,5 +446,7 @@ mod tests {
         assert_eq!(s.port, 22);
         assert_eq!(s.terminal.scrollback, 10_000);
         assert!(s.auth.agent);
+        assert!(s.auto_reconnect);
+        assert_eq!(s.jump_session, None);
     }
 }

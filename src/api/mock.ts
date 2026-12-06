@@ -3,6 +3,12 @@
 
 import type { Backend } from "./backend";
 import type {
+  ForwardSpec,
+  TunnelView,
+  WatchView,
+  Uuid,
+  SyncAction,
+  Direction,
   ConflictChoice,
   FileEntry,
   Prompt,
@@ -44,6 +50,8 @@ interface MNode {
   mtime: number;
   mode: number;
   link?: string;
+  owner?: string;
+  group?: string;
 }
 
 class MemFs {
@@ -104,8 +112,8 @@ class MemFs {
       size: n.size,
       mtime: n.mtime,
       permissions: n.mode,
-      owner: this.owner,
-      group: this.owner,
+      owner: n.owner ?? this.owner,
+      group: n.group ?? this.owner,
       linkTarget: n.link ?? null,
       targetIsDir: !!target?.dir,
       hidden: name.startsWith("."),
@@ -297,7 +305,11 @@ export function mockBackend(): Backend {
     sessionsSave: async (t) => {
       tree = structuredClone(t);
     },
-    secretStatus: async (id) => ({ password: secrets.has(id + ":password"), passphrase: secrets.has(id + ":passphrase") }),
+    secretStatus: async (id) => ({
+      password: secrets.has(id + ":password"),
+      passphrase: secrets.has(id + ":passphrase"),
+      proxyPassword: secrets.has(id + ":proxyPassword"),
+    }),
     secretSet: async (id, kind, value) => {
       if (value === null) secrets.delete(`${id}:${kind}`);
       else secrets.set(`${id}:${kind}`, value);
@@ -342,8 +354,15 @@ export function mockBackend(): Backend {
         cipher: s?.legacyAlgorithms ? "aes128-cbc" : "chacha20-poly1305@openssh.com",
         mac: s?.legacyAlgorithms ? "hmac-sha1" : null,
         keepaliveSecs: s?.keepaliveSecs ?? 0,
+        route: s?.jumpSession ? "via jump host" : s?.proxy ? `via ${s.proxy.kind.toUpperCase()} proxy ${s.proxy.host}:${s.proxy.port}` : null,
+        autoReconnect: s?.autoReconnect ?? true,
       });
       emit({ type: "state", state: "connected" });
+      connLabels.set(req.connId ?? "mock-" + req.tabId, `${user}@${host}`);
+      for (const f of s?.forwards ?? [])
+        if (f.autoStart && !req.connId) mockTunnelStart("mock-" + req.tabId, f.name, f, f.id, `${user}@${host}`).catch(() => {});
+      // "flaky*" hosts drop after a few seconds, to try auto-reconnect.
+      if (host.startsWith("flaky")) setTimeout(() => emit({ type: "state", state: "lost" }), 4000);
       if (req.kind === "sftp") return;
       const t = { emit, line: "", user, host };
       tabs.set(req.tabId, t);
@@ -371,13 +390,15 @@ export function mockBackend(): Backend {
               t.emit({ type: "cwd", path: to });
             } else out += `cd: ${arg}: No such file or directory\r\n`;
           }
+          else if (cmd.startsWith("echo ")) out += cmd.slice(5) + "\r\n";
+          else if (cmd === "dmesg") out += "[  1.02] eth0: link up\r\n[  2.10] sda: I/O error, dev sda, sector 2048\r\n[  2.11] EXT4-fs warning: mounting fs with errors\r\n[  3.00] sshd: Accepted publickey for tester from 10.0.0.7\r\n";
           else if (cmd === "exit") {
             t.emit({ type: "data", data: enc("\r\nlogout\r\n") });
             t.emit({ type: "exit", code: 0 });
             t.emit({ type: "state", state: "disconnected" });
             tabs.delete(tabId);
             return;
-          } else if (cmd) out += `${cmd}: mock shell only knows ls, cd, pwd and exit\r\n`;
+          } else if (cmd) out += `${cmd}: mock shell only knows ls, cd, pwd, echo, dmesg and exit\r\n`;
           t.emit({ type: "data", data: enc(out + promptStr(t)) });
         } else if (ch === "\x7f" || ch === "\b") {
           if (t.line) {
@@ -414,6 +435,25 @@ export function mockBackend(): Backend {
     fsMkdir: async (_c, path) => remote.mkdir(path),
     fsRename: async (_c, from, to) => remote.rename(from, to),
     fsRemove: async (_c, paths) => paths.forEach((p) => remote.remove(p)),
+    fsChangeAttrs: async (_c, paths, c) => {
+      if (c.owner === "root") return { changed: 0, skipped: 0, failed: paths.length, errors: paths.map((p) => [p, "Permission denied"] as [string, string]) };
+      let changed = 0;
+      let skipped = 0;
+      for (const [k, n] of remote.nodes)
+        for (const p of paths) {
+          const inside = k.startsWith(p + "/") && c.recurse !== "none";
+          if (k !== p && !inside) continue;
+          if (n.link || (c.recurse === "filesOnly" && n.dir) || (c.recurse === "dirsOnly" && !n.dir)) {
+            skipped++;
+            continue;
+          }
+          if (c.mode) n.mode = ((n.mode & ~c.mode.clear) | c.mode.set) & 0o7777;
+          if (c.owner) n.owner = c.owner;
+          if (c.group) n.group = c.group;
+          changed++;
+        }
+      return { changed, skipped, failed: 0, errors: [] };
+    },
     fsDirSize: async (_c, path) => sizeOf(remote, path),
     termCwd: async (tabId) => cwd.get(tabId) ?? remote.home,
     termFollow: () => {},
@@ -441,6 +481,48 @@ export function mockBackend(): Backend {
       };
     },
     transferDiscard: (planId) => plans.delete(planId),
+    syncPlan: async (_c, localDir, remoteDir, dir, o, syncId) => {
+      const under = (fs: MemFs, root: string) =>
+        new Map([...fs.nodes].filter(([k]) => k.startsWith(root.replace(/\/$/, "") + "/") && !fs.nodes.get(k)!.link).map(([k, n]) => [k.slice(root.replace(/\/$/, "").length + 1), n]));
+      const [src, dst] = dir === "upload" ? [under(local, localDir), under(remote, remoteDir)] : [under(remote, remoteDir), under(local, localDir)];
+      const meta = (n: MNode) => ({ isDir: n.dir, size: n.size, mtime: n.mtime, perms: n.mode });
+      const actions: SyncAction[] = [];
+      let same = 0;
+      for (const [rel, n] of src) {
+        const d = dst.get(rel);
+        if (!d) actions.push({ path: rel, kind: "create", isDir: n.dir, src: meta(n), dst: null, reason: "Not at the destination" });
+        else if (!n.dir && (n.size !== d.size || Math.abs(n.mtime - d.mtime) > o.toleranceSecs)) {
+          const newerDst = d.mtime > n.mtime + o.toleranceSecs;
+          const copy = o.mode === "mirror" || !newerDst;
+          actions.push({ path: rel, kind: copy ? "update" : "keep", isDir: false, src: meta(n), dst: meta(d), reason: newerDst ? "Newer at the destination" : n.mtime > d.mtime ? "Newer in the source" : "Different size" });
+        } else if (!n.dir) same++;
+      }
+      if (o.mode === "mirror")
+        for (const [rel, n] of dst) if (!src.has(rel) && !actions.some((x) => x.kind === "delete" && rel.startsWith(x.path + "/")))
+          actions.push({ path: rel, kind: "delete", isDir: n.dir, src: null, dst: meta(n), reason: "Not in the source" });
+      actions.sort((x, y) => x.path.localeCompare(y.path));
+      syncs.set(syncId, { dir, localDir, remoteDir, actions, srcMap: src });
+      return { syncId, actions, same, skipped: [] };
+    },
+    syncApply: async (syncId, chosen, planId) => {
+      const sy = syncs.get(syncId);
+      syncs.delete(syncId);
+      if (!sy) throw { message: "This comparison is no longer available; compare again", detail: "" };
+      const picked = sy.actions.filter((_, i) => chosen.includes(i));
+      const dstFs = sy.dir === "upload" ? remote : local;
+      const dstRoot = sy.dir === "upload" ? sy.remoteDir : sy.localDir;
+      let deleted = 0;
+      for (const x of picked.filter((x) => x.kind === "delete")) {
+        dstFs.remove(dstRoot.replace(/\/$/, "") + "/" + x.path);
+        deleted++;
+      }
+      const items: [string, MNode][] = picked.filter((x) => x.kind === "create" || x.kind === "update").map((x) => [x.path, sy.srcMap.get(x.path)!]);
+      if (!items.length) return { deleted, deleteErrors: [], plan: null };
+      plans.set(planId, { dir: sy.dir, items, dest: dstRoot });
+      const files = items.filter(([, n]) => !n.dir);
+      return { deleted, deleteErrors: [], plan: { planId, files: files.length, totalBytes: files.reduce((t, [, n]) => t + n.size, 0), conflicts: 0, conflictExamples: [], skipped: [] } };
+    },
+    syncDiscard: (syncId) => syncs.delete(syncId),
     queueAdd: async (planId, choice) => {
       const plan = plans.get(planId);
       plans.delete(planId);
@@ -533,5 +615,164 @@ export function mockBackend(): Backend {
     },
     opCancel: (opId) => stops.add(opId),
     onFileDrop: () => () => {},
+    tunnelList: async () => tunnels.map((t) => ({ ...t })),
+    tunnelStart: (connId, name, spec, savedId) => mockTunnelStart(connId, name, spec, savedId),
+    tunnelStop: async (id) => {
+      tunnels = tunnels.filter((t) => t.id !== id);
+      tChanged();
+    },
+    onTunnelsChanged: (cb) => {
+      tunnelCbs.add(cb);
+      return () => tunnelCbs.delete(cb);
+    },
+
+    // Editing: text lives in `texts` (sample text otherwise); /etc and /root are root's.
+    editOpen: async (_c, path) => {
+      const n = remote.nodes.get(path);
+      if (!n || n.dir) throw { message: `No such file or directory: ${path}`, detail: "" };
+      if (/\.(gz|iso|jpg|pdf|xlsx)$/.test(path)) throw { message: "This looks like a binary file, not text", detail: "" };
+      if (!texts.has(path)) texts.set(path, sampleText(path, n.size));
+      return { path, text: texts.get(path)!, bom: false, stamp: { size: n.size, mtime: n.mtime } };
+    },
+    editSave: async (_c, path, text, _bom, expect) => {
+      await sleep(150);
+      const n = remote.nodes.get(path);
+      if (n && expect && (n.size !== expect.size || n.mtime !== expect.mtime))
+        throw { message: "The file was changed on the server after you opened it", detail: "", code: "changed" };
+      if (/^\/(etc|root)\//.test(path)) throw { message: `Permission denied: ${path}`, detail: "", code: "denied" };
+      return mockWrite(path, text);
+    },
+    editStat: async (_c, path) => {
+      const n = remote.nodes.get(path);
+      return n ? { size: n.size, mtime: n.mtime } : null;
+    },
+    editStageSudo: async (_c, path, text) => {
+      const tmp = `/tmp/sshx-edit-${Math.random().toString(16).slice(2, 10)}`;
+      remote.put(tmp, text.length);
+      // The "terminal" finishes the copy a moment later.
+      setTimeout(() => {
+        mockWrite(path, text);
+        remote.remove(tmp);
+      }, 2500);
+      return { tmp, command: ` sudo cp -- '${tmp}' '${path}'; rm -f -- '${tmp}'\n` };
+    },
+    editStageDiscard: async (_c, tmp) => remote.remove(tmp),
+    editExternal: async (connId, path) => {
+      const w: WatchView = {
+        id: `w${++watchSeq}`,
+        connId,
+        server: connLabels.get(connId) ?? "user@server",
+        remote: path,
+        local: `/home/me/.local/share/sshx/edit/w${watchSeq}/${path.split("/").pop()}`,
+        state: "watching",
+        message: null,
+        uploads: 0,
+        lastUpload: null,
+      };
+      watches.push(w);
+      wChanged();
+      // Pretend the user saves in their editor twice.
+      for (const ms of [3000, 8000])
+        setTimeout(() => {
+          if (!watches.includes(w)) return;
+          w.uploads += 1;
+          w.lastUpload = Math.floor(Date.now() / 1000);
+          wChanged();
+        }, ms);
+      return w;
+    },
+    editWatchList: async () => watches.map((w) => ({ ...w })),
+    editWatchStop: async (id) => {
+      watches = watches.filter((w) => w.id !== id);
+      wChanged();
+    },
+    editWatchResolve: async (id) => {
+      const w = watches.find((x) => x.id === id);
+      if (w) Object.assign(w, { state: "watching", message: null });
+      wChanged();
+    },
+    onWatchesChanged: (cb) => {
+      watchCbs.add(cb);
+      return () => watchCbs.delete(cb);
+    },
+    editHold: async () => true,
+    editRelease: () => {},
   };
+
+  function mockWrite(path: string, text: string) {
+    texts.set(path, text);
+    const size = new TextEncoder().encode(text).length;
+    if (!remote.nodes.has(path)) remote.put(path, size);
+    const n = remote.nodes.get(path)!;
+    n.size = size;
+    n.mtime = Math.floor(Date.now() / 1000);
+    return { size: n.size, mtime: n.mtime };
+  }
 }
+
+const texts = new Map<string, string>();
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+let watches: WatchView[] = [];
+let watchSeq = 0;
+const watchCbs = new Set<() => void>();
+const wChanged = () => watchCbs.forEach((cb) => cb());
+
+function sampleText(path: string, size: number): string {
+  if (path.endsWith(".go")) return 'package main\n\nimport "fmt"\n\nfunc main() {\n\tfmt.Println("hello from sshx")\n}\n';
+  if (path.endsWith(".md")) return "# API\n\nRun `go run .` and open http://localhost:8080.\n";
+  if (path.endsWith(".sh")) return '#!/bin/sh\nset -eu\necho "deploying $(git rev-parse --short HEAD)"\nrsync -a dist/ web01:/srv/www/\n';
+  if (path === "/etc/hostname") return "demo\n";
+  const lines = [];
+  for (let i = 0; lines.join("\n").length < Math.min(size, 20000); i++) lines.push(`${new Date(1.7e12 + i * 6e4).toISOString()} demo sshd[${1000 + i}]: line ${i}`);
+  return lines.join("\n") + "\n";
+}
+
+// ---- mock tunnels: ports below 1024 on this computer fail like a real bind would ----
+let tunnels: TunnelView[] = [];
+const syncs = new Map<string, { dir: Direction; localDir: string; remoteDir: string; actions: SyncAction[]; srcMap: Map<string, MNode> }>();
+let tunnelSeq = 0;
+const connLabels = new Map<string, string>();
+const tunnelCbs = new Set<() => void>();
+const tChanged = () => tunnelCbs.forEach((cb) => cb());
+const describe = (s: ForwardSpec) =>
+  s.kind === "local"
+    ? `L ${s.bindHost}:${s.bindPort} → ${s.targetHost}:${s.targetPort}`
+    : s.kind === "remote"
+      ? `R ${s.bindHost}:${s.bindPort} (server) → ${s.targetHost}:${s.targetPort}`
+      : `D ${s.bindHost}:${s.bindPort} (SOCKS5)`;
+async function mockTunnelStart(connId: string, name: string, spec: ForwardSpec, savedId: Uuid | null, server = connLabels.get(connId) ?? connId) {
+  const bad = spec.kind !== "remote" && spec.bindPort > 0 && spec.bindPort < 1024;
+  const t: TunnelView = {
+    id: "t" + ++tunnelSeq,
+    connId,
+    server,
+    sessionId: null,
+    savedId,
+    name,
+    spec,
+    description: describe(spec),
+    boundPort: spec.bindPort || 40000 + tunnelSeq,
+    running: !bad,
+    error: bad ? `Not allowed to listen on ${spec.bindHost}:${spec.bindPort} (ports below 1024 need admin rights)` : null,
+    active: 0,
+    total: 0,
+    failed: 0,
+    sent: 0,
+    received: 0,
+    lastError: null,
+  };
+  tunnels = [...tunnels.filter((x) => !(x.error && x.savedId && x.savedId === savedId && x.connId === connId)), t];
+  tChanged();
+  if (bad) throw { message: t.error, detail: "" };
+  return t;
+}
+// Some traffic on running tunnels, so the panel has numbers to show.
+setInterval(() => {
+  for (const t of tunnels)
+    if (t.running && Math.random() < 0.5) {
+      t.total += Math.random() < 0.2 ? 1 : 0;
+      t.active = Math.min(3, Math.max(0, t.active + (Math.random() < 0.5 ? 1 : -1)));
+      t.sent += Math.floor(Math.random() * 4000);
+      t.received += Math.floor(Math.random() * 40000);
+    }
+}, 1000);

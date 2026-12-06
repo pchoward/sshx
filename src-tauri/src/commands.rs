@@ -52,7 +52,7 @@ pub fn sessions_save(state: St<'_>, tree: SessionTree) -> Res<()> {
         .map_err(|e| format!("Could not save sessions: {e}"))?;
     let after: HashSet<Uuid> = tree.session_ids().into_iter().collect();
     for gone in before.difference(&after) {
-        for kind in [SecretKind::Password, SecretKind::KeyPassphrase] {
+        for kind in SecretKind::ALL {
             let _ = state.secrets.delete(&secret_key(*gone, kind));
         }
     }
@@ -63,6 +63,7 @@ fn kind(s: &str) -> Res<SecretKind> {
     match s {
         "password" => Ok(SecretKind::Password),
         "passphrase" => Ok(SecretKind::KeyPassphrase),
+        "proxyPassword" => Ok(SecretKind::ProxyPassword),
         _ => Err(format!("unknown secret kind {s}")),
     }
 }
@@ -80,6 +81,7 @@ pub fn secret_status(state: St<'_>, session_id: Uuid) -> SecretStatus {
     SecretStatus {
         password: has(SecretKind::Password),
         passphrase: has(SecretKind::KeyPassphrase),
+        proxy_password: has(SecretKind::ProxyPassword),
     }
 }
 

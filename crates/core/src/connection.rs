@@ -10,7 +10,13 @@ use russh::client::{self, Handle, Msg};
 use russh::keys::PublicKey;
 use russh::{Channel, ChannelMsg, Disconnect};
 use russh_sftp::client::{RawSftpSession, SftpSession};
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
+
+/// Any byte stream an SSH session can run over: TCP, a proxy tunnel, or a
+/// channel on a jump host.
+pub trait Transport: AsyncRead + AsyncWrite + Unpin + Send + 'static {}
+impl<T: AsyncRead + AsyncWrite + Unpin + Send + 'static> Transport for T {}
 use tokio::sync::OnceCell;
 
 use crate::algorithms::AlgorithmProfile;
@@ -18,6 +24,7 @@ use crate::auth::{self, AuthMethod, Prompter};
 use crate::error::{Error, Result};
 use crate::hostkey::{HostKeyDecision, HostKeyInfo, HostKeyVerifier};
 use crate::negotiated::{KexinitTap, Negotiated, negotiate};
+use crate::proxy::{self, ProxyOptions};
 use crate::remote_fs::RemoteFs;
 use crate::shell::{PtyOptions, Shell};
 
@@ -31,6 +38,8 @@ pub struct ConnectOptions {
     pub algorithms: AlgorithmProfile,
     pub connect_timeout: Duration,
     pub keepalive_interval: Option<Duration>,
+    /// Reach the server (or, with a jump host, the first hop) through this proxy.
+    pub proxy: Option<ProxyOptions>,
 }
 
 impl ConnectOptions {
@@ -43,6 +52,7 @@ impl ConnectOptions {
             algorithms: AlgorithmProfile::Modern,
             connect_timeout: Duration::from_secs(15),
             keepalive_interval: Some(Duration::from_secs(30)),
+            proxy: None,
         }
     }
 }
@@ -53,10 +63,28 @@ pub struct ClientHandler {
     verifier: Arc<dyn HostKeyVerifier>,
     rejected: Arc<AtomicBool>,
     host_key: Arc<std::sync::Mutex<Option<HostKeyInfo>>>,
+    remote_forwards: crate::tunnel::RemoteForwards,
 }
 
 impl client::Handler for ClientHandler {
     type Error = russh::Error;
+
+    async fn server_channel_open_forwarded_tcpip(
+        &mut self,
+        channel: Channel<Msg>,
+        _connected_address: &str,
+        connected_port: u32,
+        _originator_address: &str,
+        _originator_port: u32,
+        reply: client::ChannelOpenHandle,
+        _session: &mut client::Session,
+    ) -> Result<(), Self::Error> {
+        // Only ports we asked for; anything else is refused (reply dropped).
+        if crate::tunnel::serve_remote(&self.remote_forwards, connected_port, channel) {
+            reply.accept().await;
+        }
+        Ok(())
+    }
 
     async fn check_server_key(
         &mut self,
@@ -85,6 +113,9 @@ pub struct Connection {
     host_key: HostKeyInfo,
     negotiated: Option<Negotiated>,
     options: ConnectOptions,
+    /// The jump host this connection runs through (kept open while we are).
+    via: Option<Arc<Connection>>,
+    remote_forwards: crate::tunnel::RemoteForwards,
 }
 
 #[derive(Debug, Clone)]
@@ -100,6 +131,80 @@ impl Connection {
         verifier: Arc<dyn HostKeyVerifier>,
         prompter: Arc<dyn Prompter>,
     ) -> Result<Self> {
+        Self::connect_via(options, None, verifier, prompter).await
+    }
+
+    /// Connect directly, through `options.proxy`, or (with `via`) through a
+    /// `direct-tcpip` channel on an already authenticated jump host. Chains
+    /// are built hop by hop: each hop is a `Connection` with its own host
+    /// key check and login.
+    pub async fn connect_via(
+        options: ConnectOptions,
+        via: Option<Arc<Connection>>,
+        verifier: Arc<dyn HostKeyVerifier>,
+        prompter: Arc<dyn Prompter>,
+    ) -> Result<Self> {
+        let stream: Box<dyn Transport> = tokio::time::timeout(options.connect_timeout, async {
+            Self::open_transport(&options, via.as_deref()).await
+        })
+        .await
+        .map_err(|_| Error::Timeout)??;
+        let mut c = Self::handshake(stream, options, verifier, prompter).await?;
+        c.via = via;
+        Ok(c)
+    }
+
+    async fn open_transport(
+        options: &ConnectOptions,
+        via: Option<&Connection>,
+    ) -> Result<Box<dyn Transport>> {
+        if let Some(jump) = via {
+            let ch = jump
+                .handle
+                .channel_open_direct_tcpip(
+                    options.host.as_str(),
+                    options.port as u32,
+                    "127.0.0.1",
+                    0,
+                )
+                .await
+                .map_err(|source| Error::Jump {
+                    jump: jump.options.host.clone(),
+                    host: options.host.clone(),
+                    port: options.port,
+                    source: Box::new(source),
+                })?;
+            return Ok(Box::new(ch.into_stream()));
+        }
+        if let Some(p) = &options.proxy {
+            let mut s = TcpStream::connect((p.host.as_str(), p.port))
+                .await
+                .map_err(|source| Error::Connect {
+                    host: p.host.clone(),
+                    port: p.port,
+                    source,
+                })?;
+            let _ = s.set_nodelay(true);
+            proxy::handshake(&mut s, p, &options.host, options.port).await?;
+            return Ok(Box::new(s));
+        }
+        let s = TcpStream::connect((options.host.as_str(), options.port))
+            .await
+            .map_err(|source| Error::Connect {
+                host: options.host.clone(),
+                port: options.port,
+                source,
+            })?;
+        let _ = s.set_nodelay(true);
+        Ok(Box::new(s))
+    }
+
+    async fn handshake(
+        stream: Box<dyn Transport>,
+        options: ConnectOptions,
+        verifier: Arc<dyn HostKeyVerifier>,
+        prompter: Arc<dyn Prompter>,
+    ) -> Result<Self> {
         let config = Arc::new(client::Config {
             preferred: options.algorithms.preferred(),
             keepalive_interval: options.keepalive_interval,
@@ -107,27 +212,18 @@ impl Connection {
             nodelay: true,
             ..Default::default()
         });
-        let stream = tokio::time::timeout(
-            options.connect_timeout,
-            TcpStream::connect((options.host.as_str(), options.port)),
-        )
-        .await
-        .map_err(|_| Error::Timeout)?
-        .map_err(|source| Error::Connect {
-            host: options.host.clone(),
-            port: options.port,
-            source,
-        })?;
 
         let (stream, server_kexinit) = KexinitTap::new(stream);
         let rejected = Arc::new(AtomicBool::new(false));
         let host_key = Arc::new(std::sync::Mutex::new(None));
+        let remote_forwards = crate::tunnel::RemoteForwards::default();
         let handler = ClientHandler {
             host: options.host.clone(),
             port: options.port,
             verifier,
             rejected: rejected.clone(),
             host_key: host_key.clone(),
+            remote_forwards: remote_forwards.clone(),
         };
         let mut handle = tokio::time::timeout(
             options.connect_timeout,
@@ -169,7 +265,31 @@ impl Connection {
             host_key,
             negotiated,
             options,
+            via: None,
+            remote_forwards,
         })
+    }
+
+    pub(crate) fn handle(&self) -> &Handle<ClientHandler> {
+        &self.handle
+    }
+
+    pub(crate) fn remote_forwards(&self) -> crate::tunnel::RemoteForwards {
+        self.remote_forwards.clone()
+    }
+
+    /// The jump host this connection goes through, if any.
+    pub fn via(&self) -> Option<&Arc<Connection>> {
+        self.via.as_ref()
+    }
+
+    /// `host:port`, prefixed by the jump hosts it goes through.
+    pub fn route(&self) -> String {
+        let me = format!("{}:{}", self.options.host, self.options.port);
+        match &self.via {
+            Some(v) => format!("{} → {me}", v.route()),
+            None => me,
+        }
     }
 
     pub fn host_key(&self) -> &HostKeyInfo {
@@ -257,6 +377,49 @@ impl Connection {
         )))
     }
 
+    /// Numeric ids for a user and a group name, looked up on the server
+    /// (`id -u`, `getent group`); numbers are taken as they are. SFTP v3
+    /// changes owners by id only.
+    pub async fn resolve_ids(
+        &self,
+        user: Option<&str>,
+        group: Option<&str>,
+    ) -> Result<(Option<u32>, Option<u32>)> {
+        async fn one(
+            c: &Connection,
+            name: Option<&str>,
+            cmd: &str,
+            what: &str,
+        ) -> Result<Option<u32>> {
+            let Some(n) = name.map(str::trim).filter(|n| !n.is_empty()) else {
+                return Ok(None);
+            };
+            if let Ok(id) = n.parse::<u32>() {
+                return Ok(Some(id));
+            }
+            let out = c
+                .exec(&cmd.replace("{}", &crate::fs::posix::shell_quote(n)))
+                .await?;
+            String::from_utf8_lossy(&out.stdout)
+                .trim()
+                .parse::<u32>()
+                .map(Some)
+                .map_err(|_| {
+                    Error::Other(format!("There is no {what} named \"{n}\" on the server"))
+                })
+        }
+        Ok((
+            one(self, user, "id -u -- {} 2>/dev/null", "user").await?,
+            one(
+                self,
+                group,
+                "getent group -- {} 2>/dev/null | cut -d: -f3",
+                "group",
+            )
+            .await?,
+        ))
+    }
+
     /// Run a command on its own channel and collect its output.
     pub async fn exec(&self, command: &str) -> Result<ExecOutput> {
         let mut ch = self.open_session_channel().await?;
@@ -277,10 +440,19 @@ impl Connection {
         Ok(out)
     }
 
+    /// Close this connection, and the jump hosts it went through unless
+    /// something else still uses them.
     pub async fn disconnect(&self) -> Result<()> {
-        self.handle
+        let r = self
+            .handle
             .disconnect(Disconnect::ByApplication, "", "en")
-            .await?;
+            .await;
+        if let Some(v) = &self.via
+            && Arc::strong_count(v) == 1
+        {
+            let _ = Box::pin(v.disconnect()).await;
+        }
+        r?;
         Ok(())
     }
 }

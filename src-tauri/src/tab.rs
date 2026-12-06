@@ -10,6 +10,7 @@ use sshx_core::cwd::{OscCwdParser, TAB_ENV};
 use sshx_core::fs::posix;
 use sshx_core::known_hosts::{KnownHosts, KnownHostsVerifier};
 use sshx_core::logger::{SessionLogger, expand_tokens};
+use sshx_core::proxy::{ProxyKind, ProxyOptions};
 use sshx_core::secrets::{SecretKind, secret_key};
 use sshx_core::sessions::SessionConfig;
 use sshx_core::{AgentSource, AuthMethod, ConnectOptions, Connection, PtyOptions, ShellEvent};
@@ -101,6 +102,48 @@ fn auth_methods(state: &AppState, t: &Target) -> Vec<AuthMethod> {
     m
 }
 
+/// The first hop's proxy, with its password from the keychain.
+fn proxy_options(state: &AppState, t: &Target) -> Option<ProxyOptions> {
+    let p = t.cfg.proxy.as_ref().filter(|p| !p.host.trim().is_empty())?;
+    let user = (!p.username.is_empty()).then(|| p.username.clone());
+    let password = (t.saved && user.is_some())
+        .then(|| {
+            state
+                .secrets
+                .get(&secret_key(t.cfg.id, SecretKind::ProxyPassword))
+                .ok()
+                .flatten()
+        })
+        .flatten();
+    Some(ProxyOptions {
+        kind: p.kind,
+        host: p.host.trim().to_owned(),
+        port: p.port,
+        username: user,
+        password,
+    })
+}
+
+/// "via bastion → core-fw" / "via SOCKS5 proxy p:1080" for the status bar.
+fn describe_route(hops: &[SessionConfig]) -> String {
+    let mut parts = Vec::new();
+    if let Some(p) = &hops[0].proxy {
+        let kind = match p.kind {
+            ProxyKind::Socks5 => "SOCKS5",
+            ProxyKind::Http => "HTTP",
+        };
+        parts.push(format!("{kind} proxy {}:{}", p.host, p.port));
+    }
+    for h in &hops[..hops.len() - 1] {
+        parts.push(if h.name.is_empty() {
+            h.host.clone()
+        } else {
+            h.name.clone()
+        });
+    }
+    format!("via {}", parts.join(" → "))
+}
+
 fn send(ch: &Channel<TabEvent>, ev: TabEvent) -> bool {
     ch.send(ev).is_ok()
 }
@@ -143,19 +186,27 @@ pub async fn run(
     let Some((lease, cfg)) = establish(&state, &req, &ch, &mut cmds).await else {
         return;
     };
-    let ok = match req.kind {
+    let end = match req.kind {
         TabKind::Terminal => run_terminal(&state, &req, &ch, &mut cmds, &lease, &cfg).await,
         TabKind::Sftp => run_sftp(&ch, &mut cmds, &lease).await,
     };
     drop(lease);
-    if ok {
-        send(
-            &ch,
-            TabEvent::State {
-                state: TabState::Disconnected,
-            },
-        );
-    }
+    let state = match end {
+        End::Failed => return,
+        End::Closed => TabState::Disconnected,
+        End::Lost => TabState::Lost,
+    };
+    send(&ch, TabEvent::State { state });
+}
+
+/// How a connected tab ended.
+enum End {
+    /// Already reported as failed.
+    Failed,
+    /// By the user: tab closed, `exit`, window gone.
+    Closed,
+    /// The connection dropped by itself (auto-reconnect may follow).
+    Lost,
 }
 
 /// Log in (or take a lease on a live connection) and report `Connected`.
@@ -193,22 +244,23 @@ async fn establish(
         }
     };
     let cfg = target.cfg.clone();
-    let prompter = Arc::new(TabPrompter {
-        broker: state.broker.clone(),
-        tab_id: req.tab_id.clone(),
-        session_id: target.saved.then_some(cfg.id),
-        keychain_available: state.keychain_available(),
-        to_save: Mutex::new(Vec::new()),
-    });
-    let verifier = Arc::new(KnownHostsVerifier {
-        store: KnownHosts::with_openssh(state.data_dir.join("known_hosts")),
-        ui: prompter.clone(),
-    });
-    let mut opts = ConnectOptions::new(cfg.host.clone(), cfg.port, cfg.username.clone());
-    opts.auth = auth_methods(state, &target);
-    opts.algorithms = cfg.algorithm_profile();
-    opts.keepalive_interval =
-        (cfg.keepalive_secs > 0).then(|| std::time::Duration::from_secs(cfg.keepalive_secs.into()));
+    // Jump hosts first (each a saved session with its own login), then the target.
+    let hops = if target.saved {
+        match state
+            .sessions
+            .load()
+            .map_err(|e| e.to_string())
+            .and_then(|t| t.route(&cfg))
+        {
+            Ok(h) => h,
+            Err(message) => {
+                fail(ch, message, String::new());
+                return None;
+            }
+        }
+    } else {
+        vec![cfg.clone()]
+    };
 
     send(
         ch,
@@ -216,31 +268,71 @@ async fn establish(
             state: TabState::Authenticating,
         },
     );
-    // Closing the tab while connecting cancels the attempt.
-    let connect = Connection::connect(opts, verifier, prompter.clone());
-    let conn = tokio::select! {
-        r = connect => r,
-        _ = wait_close(cmds) => {
-            state.broker.cancel_tab(&req.tab_id);
-            send(ch, TabEvent::State { state: TabState::Disconnected });
-            return None;
+    let mut via: Option<Arc<Connection>> = None;
+    let mut conn = None;
+    let mut prompters = Vec::new();
+    for (i, hop) in hops.iter().enumerate() {
+        let hop_target = Target {
+            cfg: hop.clone(),
+            saved: target.saved,
+        };
+        let prompter = Arc::new(TabPrompter {
+            broker: state.broker.clone(),
+            tab_id: req.tab_id.clone(),
+            session_id: target.saved.then_some(hop.id),
+            keychain_available: state.keychain_available(),
+            to_save: Mutex::new(Vec::new()),
+        });
+        let verifier = Arc::new(KnownHostsVerifier {
+            store: KnownHosts::with_openssh(state.data_dir.join("known_hosts")),
+            ui: prompter.clone(),
+        });
+        let mut opts = ConnectOptions::new(hop.host.clone(), hop.port, hop.username.clone());
+        opts.auth = auth_methods(state, &hop_target);
+        opts.algorithms = hop.algorithm_profile();
+        opts.keepalive_interval = (hop.keepalive_secs > 0)
+            .then(|| std::time::Duration::from_secs(hop.keepalive_secs.into()));
+        // Only the first hop is reached over the network directly.
+        if i == 0 {
+            opts.proxy = proxy_options(state, &hop_target);
         }
-    };
-    let conn = match conn {
-        Ok(c) => c,
-        Err(e) => {
-            state.broker.cancel_tab(&req.tab_id);
-            send(ch, error_event(&e));
-            send(
-                ch,
-                TabEvent::State {
-                    state: TabState::Failed,
-                },
-            );
-            return None;
+        let last = i + 1 == hops.len();
+        // Closing the tab while connecting cancels the attempt.
+        let connect = Connection::connect_via(opts, via.clone(), verifier, prompter.clone());
+        let r = tokio::select! {
+            r = connect => r,
+            _ = wait_close(cmds) => {
+                state.broker.cancel_tab(&req.tab_id);
+                send(ch, TabEvent::State { state: TabState::Disconnected });
+                return None;
+            }
+        };
+        match r {
+            Ok(c) if last => conn = Some(c),
+            Ok(c) => via = Some(Arc::new(c)),
+            Err(e) => {
+                state.broker.cancel_tab(&req.tab_id);
+                let mut ev = error_event(&e);
+                if !last && let TabEvent::Error { message, .. } = &mut ev {
+                    *message = format!("Jump host \"{}\": {message}", hop.name);
+                }
+                send(ch, ev);
+                send(
+                    ch,
+                    TabEvent::State {
+                        state: TabState::Failed,
+                    },
+                );
+                return None;
+            }
         }
-    };
-    prompter.save_pending(state.secrets.as_ref());
+        prompters.push(prompter);
+    }
+    let conn = conn.expect("the last hop sets it");
+    for p in &prompters {
+        p.save_pending(state.secrets.as_ref());
+    }
+    let route = (hops.len() > 1 || hops[0].proxy.is_some()).then(|| describe_route(&hops));
 
     let hk = conn.host_key();
     let neg = conn.negotiated();
@@ -257,9 +349,13 @@ async fn establish(
         mac: neg.filter(|n| !n.is_aead()).map(|n| n.mac.clone()),
         keepalive_secs: cfg.keepalive_secs,
         session_id: target.saved.then_some(cfg.id),
+        route,
+        auto_reconnect: cfg.auto_reconnect,
     };
     send(ch, TabEvent::Connected(info.clone()));
-    Some((Lease::register(state, conn, info), cfg))
+    let lease = Lease::register(state, conn, info);
+    crate::tunnels::Tunnels::autostart(state, &lease, &cfg);
+    Some((lease, cfg))
 }
 
 /// File browser tab: opens the browse channel, then just holds the lease
@@ -268,7 +364,7 @@ async fn run_sftp(
     ch: &Channel<TabEvent>,
     cmds: &mut mpsc::UnboundedReceiver<TabCmd>,
     lease: &Lease,
-) -> bool {
+) -> End {
     if let Err(e) = lease.conn.browse().await {
         send(ch, error_event(&e));
         send(
@@ -277,7 +373,7 @@ async fn run_sftp(
                 state: TabState::Failed,
             },
         );
-        return false;
+        return End::Failed;
     }
     send(
         ch,
@@ -286,10 +382,9 @@ async fn run_sftp(
         },
     );
     tokio::select! {
-        _ = wait_close(cmds) => {}
-        _ = closed(&lease.conn) => {}
+        _ = wait_close(cmds) => End::Closed,
+        _ = closed(&lease.conn) => End::Lost,
     }
-    true
 }
 
 /// Resolves when the SSH connection has dropped.
@@ -311,7 +406,7 @@ async fn run_terminal(
     cmds: &mut mpsc::UnboundedReceiver<TabCmd>,
     lease: &Lease,
     cfg: &SessionConfig,
-) -> bool {
+) -> End {
     let conn = &lease.conn;
     // Tag the shell so the cwd probe can find it (servers accepting LC_*).
     let tag = req.tab_id.clone();
@@ -333,7 +428,7 @@ async fn run_terminal(
                     state: TabState::Failed,
                 },
             );
-            return false;
+            return End::Failed;
         }
     };
     send(
@@ -380,6 +475,12 @@ async fn run_terminal(
         });
     };
 
+    // Whether the shell ended normally: an exit status, or the user just
+    // pressed Enter (network gear often closes the whole connection on
+    // `exit`/`logout` without sending one).
+    let mut got_exit = false;
+    let mut last_enter: Option<Instant> = None;
+    let mut user_end = false;
     loop {
         let probe_sleep = async {
             match probe_at {
@@ -408,10 +509,12 @@ async fn run_terminal(
                         *at = (Instant::now() + PROBE_IDLE).min(*max);
                     }
                     if !send(ch, TabEvent::Data { data: b64.encode(&data) }) {
+                        user_end = true;
                         break; // window gone
                     }
                 }
                 ShellEvent::ExitStatus(code) => {
+                    got_exit = true;
                     send(ch, TabEvent::Exit { code: Some(code) });
                 }
                 ShellEvent::Closed => break,
@@ -429,7 +532,12 @@ async fn run_terminal(
             }
             cmd = cmds.recv() => match cmd {
                 Some(TabCmd::Input(d)) => {
-                    if follow && d.contains(&b'\r') {
+                    if is_enter(&d) {
+                        last_enter = Some(Instant::now());
+                    }
+                    // Learn the folder after each command: linked browsers follow it,
+                    // and auto-reconnect returns there.
+                    if (follow || cfg.auto_reconnect) && is_enter(&d) {
                         let now = Instant::now();
                         probe_at = Some((now + PROBE_IDLE, now + PROBE_MAX));
                     }
@@ -456,13 +564,21 @@ async fn run_terminal(
                 }
                 Some(TabCmd::Close) | None => {
                     let _ = shell.close().await;
+                    user_end = true;
                     break;
                 }
             }
         }
     }
     drop(logger);
-    true
+    if user_end || got_exit || last_enter.is_some_and(|t| t.elapsed() < Duration::from_secs(2)) {
+        return End::Closed;
+    }
+    // The channel closing first and the connection a moment later is a drop.
+    let gone = tokio::time::timeout(Duration::from_secs(2), closed(conn))
+        .await
+        .is_ok();
+    if gone { End::Lost } else { End::Closed }
 }
 
 async fn wait_close(cmds: &mut mpsc::UnboundedReceiver<TabCmd>) {
@@ -500,4 +616,9 @@ fn start_log(state: &AppState, cfg: &SessionConfig) -> Option<SessionLogger> {
             None
         }
     }
+}
+
+/// Enter from the keyboard is CR; pasted or scripted input may send LF.
+fn is_enter(d: &[u8]) -> bool {
+    d.iter().any(|b| *b == b'\r' || *b == b'\n')
 }

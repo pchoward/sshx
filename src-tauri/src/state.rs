@@ -44,6 +44,11 @@ pub struct AppState {
     /// Cancellable long operations (delete, folder size, transfers) by id.
     pub ops: Mutex<HashMap<String, StopToken>>,
     pub plans: Mutex<HashMap<String, PlannedTransfer>>,
+    pub tunnels: crate::tunnels::Tunnels,
+    /// Folder comparisons waiting for "Sync".
+    pub syncs: Mutex<HashMap<String, crate::sync::PendingSync>>,
+    /// Remote files open in an external editor.
+    pub watches: crate::edit::Watches,
     generation: AtomicU64,
 }
 
@@ -58,6 +63,9 @@ impl AppState {
             conns: Mutex::new(HashMap::new()),
             ops: Mutex::new(HashMap::new()),
             plans: Mutex::new(HashMap::new()),
+            tunnels: Default::default(),
+            syncs: Mutex::new(HashMap::new()),
+            watches: Default::default(),
             generation: AtomicU64::new(1),
             log_dir,
             data_dir,
@@ -199,6 +207,7 @@ impl Drop for Lease {
         if last {
             conns.remove(&self.id);
             drop(conns);
+            self.state.tunnels.connection_closed(&self.id);
             let conn = self.conn.clone();
             tauri::async_runtime::spawn(async move {
                 let _ = conn.disconnect().await;

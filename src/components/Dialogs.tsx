@@ -1,7 +1,8 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { backend } from "../api/backend";
-import type { Prompt, SessionConfig } from "../api/types";
+import type { Prompt, SessionConfig, TreeNode, Uuid } from "../api/types";
 import { useApp } from "../store/app";
+import { SessionForwards } from "./TunnelsPanel";
 
 export function Modal({
   title,
@@ -192,22 +193,25 @@ export function ConfirmDialog() {
 
 // ---------------------------------------------------------------- session editor
 
-type Section = "general" | "auth" | "terminal" | "logging" | "advanced";
+type Section = "general" | "auth" | "terminal" | "logging" | "forwards" | "advanced";
 
 export function SessionEditor() {
   const editing = useApp((s) => s.editing);
   const info = useApp((s) => s.info);
   const [s, setS] = useState<SessionConfig | null>(null);
   const [section, setSection] = useState<Section>("general");
-  const [secret, setSecret] = useState({ password: false, passphrase: false });
+  const [secret, setSecret] = useState({ password: false, passphrase: false, proxyPassword: false });
   const [newPw, setNewPw] = useState<string | null>(null);
+  const [newProxyPw, setNewProxyPw] = useState<string | null>(null);
+  const tree = useApp((st) => st.tree);
 
   useEffect(() => {
     setS(editing ? structuredClone(editing.session) : null);
     setSection("general");
     setNewPw(null);
+    setNewProxyPw(null);
     if (editing && !editing.isNew) backend().then((b) => b.secretStatus(editing.session.id)).then(setSecret);
-    else setSecret({ password: false, passphrase: false });
+    else setSecret({ password: false, passphrase: false, proxyPassword: false });
   }, [editing]);
 
   if (!editing || !s) return null;
@@ -228,6 +232,13 @@ export function SessionEditor() {
         useApp.getState().setError(`Could not save the password: ${e}`);
       }
     }
+    if (newProxyPw !== null) {
+      try {
+        await b.secretSet(s.id, "proxyPassword", newProxyPw === "" ? null : newProxyPw);
+      } catch (e) {
+        useApp.getState().setError(`Could not save the proxy password: ${e}`);
+      }
+    }
     useApp.getState().saveEditing(s);
     if (connect) useApp.getState().openSession(s.id);
   };
@@ -237,6 +248,7 @@ export function SessionEditor() {
     ["auth", "Authentication"],
     ["terminal", "Terminal"],
     ["logging", "Logging"],
+    ["forwards", "Port forwarding"],
     ["advanced", "Advanced"],
   ];
 
@@ -260,12 +272,66 @@ export function SessionEditor() {
           ))}
         </nav>
         <div className="editor-body">
+          {section === "forwards" && <SessionForwards forwards={s.forwards ?? []} onChange={(forwards) => up({ forwards })} />}
           {section === "general" && (
             <>
               <Field label="Name"><input value={s.name} placeholder={s.host || "web01"} onChange={(e) => up({ name: e.target.value })} /></Field>
               <Field label="Host"><input autoFocus value={s.host} placeholder="hostname or IP" onChange={(e) => up({ host: e.target.value.trim() })} /></Field>
               <Field label="Port"><input type="number" min={1} max={65535} value={s.port} onChange={(e) => up({ port: Number(e.target.value) })} /></Field>
               <Field label="Username"><input value={s.username} onChange={(e) => up({ username: e.target.value.trim() })} /></Field>
+              <Field label="Jump host">
+                <select
+                  value={s.jumpSession ?? ""}
+                  data-testid="jump-session"
+                  onChange={(e) => up({ jumpSession: e.target.value || null })}
+                  title="Connect through another saved session (like ProxyJump). That session can have its own jump host."
+                >
+                  <option value="">None (connect directly)</option>
+                  {jumpChoices(tree.nodes, s.id).map((j) => (
+                    <option key={j.id} value={j.id}>{j.label}</option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="Proxy">
+                <select
+                  value={s.proxy?.kind ?? ""}
+                  onChange={(e) =>
+                    up({ proxy: e.target.value ? { kind: e.target.value as "socks5" | "http", host: s.proxy?.host ?? "", port: s.proxy?.port ?? (e.target.value === "http" ? 8080 : 1080), username: s.proxy?.username ?? "" } : null })
+                  }
+                >
+                  <option value="">None</option>
+                  <option value="socks5">SOCKS5</option>
+                  <option value="http">HTTP (CONNECT)</option>
+                </select>
+              </Field>
+              {s.proxy && (
+                <>
+                  <Field label="Proxy host / port">
+                    <div className="row-input">
+                      <input value={s.proxy.host} placeholder="proxy.example.com" onChange={(e) => up({ proxy: { ...s.proxy!, host: e.target.value.trim() } })} />
+                      <input type="number" min={1} max={65535} style={{ width: 90 }} value={s.proxy.port} onChange={(e) => up({ proxy: { ...s.proxy!, port: Number(e.target.value) } })} />
+                    </div>
+                  </Field>
+                  <Field label="Proxy user"><input value={s.proxy.username} placeholder="empty = no login" onChange={(e) => up({ proxy: { ...s.proxy!, username: e.target.value.trim() } })} /></Field>
+                  {s.proxy.username && (
+                    <Field label="Proxy password">
+                      {newProxyPw !== null ? (
+                        <div className="row-input">
+                          <input type="password" autoFocus placeholder="leave empty to forget" value={newProxyPw} onChange={(e) => setNewProxyPw(e.target.value)} />
+                          <button onClick={() => setNewProxyPw(null)}>Undo</button>
+                        </div>
+                      ) : (
+                        <div className="row-input">
+                          <span className="muted">{secret.proxyPassword ? "Saved in the system keychain" : "Not saved"}</span>
+                          <button onClick={() => setNewProxyPw("")}>{secret.proxyPassword ? "Change / forget…" : "Set…"}</button>
+                        </div>
+                      )}
+                    </Field>
+                  )}
+                  {s.jumpSession && <p className="muted small">With a jump host, the proxy of the first jump host is used, not this one.</p>}
+                </>
+              )}
+              <Check label="Reconnect automatically when the connection drops" checked={s.autoReconnect} onChange={(v) => up({ autoReconnect: v })} />
             </>
           )}
           {section === "auth" && (
@@ -354,6 +420,19 @@ export function SessionEditor() {
       </div>
     </Modal>
   );
+}
+
+/** Saved sessions that can be this session's jump host (not itself). */
+function jumpChoices(nodes: TreeNode[], self: Uuid) {
+  const out: { id: Uuid; label: string }[] = [];
+  const walk = (list: TreeNode[], path: string) => {
+    for (const n of list) {
+      if (n.type === "folder") walk(n.children, path + n.name + " / ");
+      else if (n.id !== self) out.push({ id: n.id, label: `${path}${n.name || n.host} (${n.username ? n.username + "@" : ""}${n.host})` });
+    }
+  };
+  walk(nodes, "");
+  return out;
 }
 
 function Field({ label, children }: { label: string; children: ReactNode }) {

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { EditorView } from "./components/EditorView";
 import { useApp } from "./store/app";
 import { SessionTree } from "./components/SessionTree";
 import { StatusBar, TabBar, TabOverlay, Toolbar } from "./components/Chrome";
@@ -6,6 +7,7 @@ import { TerminalView } from "./components/TerminalView";
 import { SftpView } from "./components/SftpView";
 import { ConfirmDialog, PromptDialog, SessionEditor } from "./components/Dialogs";
 import { QueuePanel } from "./components/QueuePanel";
+import { ButtonBar } from "./components/ButtonBar";
 import { useDrag } from "./lib/drag";
 
 function useDark() {
@@ -25,6 +27,7 @@ export function App() {
   const activeId = useApp((s) => s.activeTabId);
   const prompts = useApp((s) => s.prompts);
   const collapsed = useApp((s) => s.sidebarCollapsed);
+  const buttonBar = useApp((s) => s.buttonBar);
   const error = useApp((s) => s.error);
   const dark = useDark();
 
@@ -72,6 +75,7 @@ export function App() {
         {!collapsed && <SessionTree />}
         <div className="workspace">
           <TabBar />
+          {buttonBar && <ButtonBar />}
           <div className="panes">
             {tabs.length === 0 && (
               <div className="empty">
@@ -82,7 +86,9 @@ export function App() {
             )}
             {tabs.map((t) => (
               <div key={t.id} className="pane" style={{ display: t.id === activeId ? "flex" : "none" }}>
-                {t.kind === "sftp" ? (
+                {t.kind === "editor" ? (
+                  <EditorView tab={t} active={t.id === activeId} dark={dark} />
+                ) : t.kind === "sftp" ? (
                   <SftpView tab={t} active={t.id === activeId} />
                 ) : (
                   <TerminalView tab={t} active={t.id === activeId} dark={dark} />

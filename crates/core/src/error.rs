@@ -4,6 +4,19 @@ use std::fmt;
 /// the technical detail stays available through `source()` / `Debug`.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    /// Port forwarding; the message is plain language.
+    #[error("{0}")]
+    Tunnel(String),
+    #[error("Could not connect through the proxy: {0}")]
+    Proxy(String),
+    #[error("Could not reach {host}:{port} through the jump host {jump}")]
+    Jump {
+        jump: String,
+        host: String,
+        port: u16,
+        #[source]
+        source: Box<russh::Error>,
+    },
     #[error("Could not reach {host}:{port}")]
     Connect {
         host: String,
@@ -89,6 +102,20 @@ impl Error {
             reason,
             detail: format!("{e:?}"),
         }
+    }
+
+    pub(crate) fn too_large(path: &str, max: u64) -> Self {
+        Error::Fs {
+            op: "open",
+            path: path.to_owned(),
+            reason: format!("The file is larger than {} MB", max / 1_000_000),
+            detail: String::new(),
+        }
+    }
+
+    /// The server or OS said "permission denied" (so saving with sudo may help).
+    pub fn is_permission_denied(&self) -> bool {
+        matches!(self, Error::Fs { reason, .. } if reason == "Permission denied")
     }
 
     /// For callers outside the crate (the app's own local path handling).

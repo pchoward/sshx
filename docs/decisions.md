@@ -95,3 +95,42 @@
 - The UI gets a "changed" event and fetches a snapshot of the whole queue (at most ~5 a second), plus progress events 4 times a second. The list shows the first 500 rows. That is fine for thousands of files; a queue of 100k files would need paging (not done).
 - Cancel deletes the partial file. Pause keeps it.
 
+## D13 – Jump hosts, proxies and reconnect (Phase 5)
+
+- A jump host is **another saved session**, not a free-text `ProxyJump` string, so every hop has its own login settings and keychain secrets. Each hop is its own SSH connection tunnelled through the previous one (`direct-tcpip`). Hops are not shared between tabs: two tabs through the same bastion log in to it twice. Closing the last tab on a route closes the whole chain.
+- Every hop's host key is checked like a direct connection (prompt for unknown keys, red dialog for changed keys); a jump host's key is never trusted because the target's is.
+- The proxy applies to the **first hop only** (later hops go through the SSH tunnel). The proxy resolves the host name (SOCKS5 with a domain name). HTTP proxies: Basic authentication only (no NTLM/Kerberos).
+- "Lost" vs "closed": a connection counts as **dropped** only if it closed without an exit status, more than 2 s after the last Enter, and not because you closed the tab. So `exit`/`logout`, and network gear that drops the connection when you type `exit`, don't trigger a reconnect. **Review:** a command that kills the connection on purpose more than 2 s after Enter (e.g. `sleep 5; reboot`) will auto-reconnect, which is usually what you want after a reboot.
+- To return to the shell's folder after a reconnect, the folder is probed (one short `exec` on the same connection, Linux `/proc` only) after each command when auto-reconnect is on, not only when a file browser follows the terminal. Servers without `/proc` simply reconnect into the home folder.
+- No automatic retry for authentication errors, host key problems or proxy login failures.
+- Windows drag-out of files from the app to Explorer stays a nice-to-have for Phase 7 (see D9).
+
+## D14 – Tunnels (Phase 5)
+
+- A tunnel belongs to a **connection**: it stops when the connection's last tab closes (a tunnel doesn't keep a connection open by itself). Forwards saved in a session restart whenever it connects, so they come back after an auto-reconnect; tunnels added ad hoc in the panel don't (tick "Save in the session" for that). **Review:** if you want tunnels that keep a connection open with no tab, that's a small change (a tunnel would hold a connection lease).
+- Listening defaults to 127.0.0.1 (this computer only). Listening on 0.0.0.0 is allowed but you must type it.
+- The SOCKS proxy for dynamic forwards accepts SOCKS5 without authentication, CONNECT only (no SOCKS4, no UDP). Host names are resolved by the server, as with `ssh -D`.
+- Remote forwards need an explicit port (asking the server for "any port" works in SSH but you couldn't tell which one you got). Whether others can reach it depends on the server's `GatewayPorts`.
+- A forwarded connection that fails (target refused) is counted and its reason shown; the tunnel keeps listening.
+
+## D15 – Button bar, send to all, highlighting (Phase 5)
+
+- Buttons and highlight rules are saved in `sessions.json` (global ones at the top level, session buttons in the session), so they travel with the sessions file. They are plain text: the dialog says not to put passwords in buttons.
+- Send to all reaches **connected terminal tabs** only (not file browsers, not tabs still connecting). It is off at start and not remembered, so it can't surprise you after a restart.
+- Highlighting uses xterm decorations: it never changes the received bytes, logs, or copy/paste. Each line is scanned once (when the cursor leaves it; the cursor line is rescanned on each write). Limits: the last 4000 coloured matches and 50 per line; a match that wraps onto the next line isn't coloured; changing the rules recolours the last 1000 lines. The alternate screen (vim, top, less) is not coloured.
+
+
+## D16 – Permissions, bookmarks, compare and sync (Phase 5)
+
+- chmod/chown **skips symbolic links** (SFTP `setstat` would change the link's target) and never follows them when recursing. With several items, a box that differs between them stays "mixed" and is left as it is on each item.
+- Owner and group are sent to the server as **numbers** (SFTP has no names). Names are turned into numbers with `id -u` and `getent group` on the server (one `exec`); a number is used as is.
+- Bookmarks are per side: this computer's are shared by all servers; a server's are kept for that `user@host:port`. They are stored in `sessions.json`.
+- Compare/sync: files are "the same" when size and modification time match (±2 s, for FAT and servers that round), or by size only. No checksums (they'd mean reading every file on both sides). **Update** never deletes; **Mirror** deletes files that exist only on the destination, and shows each one in the preview first. Deletes run when you press Sync; copies go through the transfer queue (so they can be paused, retried, and survive a restart). Links and special files are skipped and counted.
+
+## D17 – Editing remote files (Phase 5)
+
+- **Monaco** is bundled with the app (no CDN, works offline) and loaded only when an editor tab opens. To keep the app small, the TypeScript, CSS and HTML language services and the LSP client are left out (vite.config.ts): those languages still get syntax colouring; JSON keeps validation. The frontend is 6.5 MB instead of 16 MB (about 1 MB of it gzip-compressed in the main Monaco chunk).
+- The built-in editor opens UTF-8 text up to 5 MB. Binary files (NUL bytes) and other encodings are refused with a plain message and the option to use an external editor. A UTF-8 BOM is kept. Line endings are kept as they are.
+- Saving writes the file **in place** (open with truncate), so its owner, group and permissions stay the same. Before saving, sshx checks the file's size and modification time against what it opened; if someone changed it on the server, you choose Overwrite or Reload. **Review:** in-place writes mean a dropped connection in the middle of a save can leave a short file (WinSCP's default is the same; writing a temporary file and renaming it would change the file's owner and break hard links).
+- **Save with sudo**: when the server says "permission denied", the text goes to a new file in `/tmp` that only you can read (mode 600, created with "fail if it exists"), and sshx types ` sudo cp -- /tmp/sshx-edit-… /path; rm -f -- /tmp/sshx-edit-…` into a terminal on the same connection (the linked one, else any, else it opens one) and shows it. **You type the sudo password in the terminal**; sshx never sees or stores it. The leading space keeps the line out of most shells' history. `cp` onto the existing file keeps its owner and permissions. sshx watches for the staging file to disappear and then checks that the file changed.
+- **External editor**: the file is downloaded to `<data folder>/edit/<id>/<name>` and opened with the system's default app, or a command you set (Editing tab → External editor…, `{file}` = the local copy). sshx checks the copy every second and uploads it once it has stopped changing for a second, with the same "changed on the server" check (then: Upload mine / Take the server's). Uploads continue until you press Stop, which deletes the local copy; copies left from an earlier run are deleted at start. Editor tabs and watched files keep their connection open, like a file browser tab.

@@ -18,6 +18,11 @@ export function newSession(partial: Partial<SessionConfig> = {}): SessionConfig 
     auth: { agent: true, keyPath: null, password: true, keyboardInteractive: true },
     legacyAlgorithms: false,
     keepaliveSecs: 30,
+    jumpSession: null,
+    proxy: null,
+    autoReconnect: true,
+    forwards: [],
+    snippets: [],
     terminal: {
       fontFamily: "Cascadia Mono, Consolas, Menlo, DejaVu Sans Mono, monospace",
       fontSize: 14,
