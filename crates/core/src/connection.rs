@@ -9,7 +9,7 @@ use std::time::Duration;
 use russh::client::{self, Handle, Msg};
 use russh::keys::PublicKey;
 use russh::{Channel, ChannelMsg, Disconnect};
-use russh_sftp::client::SftpSession;
+use russh_sftp::client::{RawSftpSession, SftpSession};
 use tokio::net::TcpStream;
 use tokio::sync::OnceCell;
 
@@ -18,6 +18,7 @@ use crate::auth::{self, AuthMethod, Prompter};
 use crate::error::{Error, Result};
 use crate::hostkey::{HostKeyDecision, HostKeyInfo, HostKeyVerifier};
 use crate::negotiated::{KexinitTap, Negotiated, negotiate};
+use crate::remote_fs::RemoteFs;
 use crate::shell::{PtyOptions, Shell};
 
 #[derive(Debug, Clone)]
@@ -80,6 +81,7 @@ impl client::Handler for ClientHandler {
 pub struct Connection {
     handle: Handle<ClientHandler>,
     sftp: OnceCell<Arc<SftpSession>>,
+    browse: OnceCell<Arc<RemoteFs>>,
     host_key: HostKeyInfo,
     negotiated: Option<Negotiated>,
     options: ConnectOptions,
@@ -163,6 +165,7 @@ impl Connection {
         Ok(Self {
             handle,
             sftp: OnceCell::new(),
+            browse: OnceCell::new(),
             host_key,
             negotiated,
             options,
@@ -197,6 +200,21 @@ impl Connection {
         Shell::start(ch, pty).await
     }
 
+    /// The file browser's SFTP channel, opened on first use and shared by
+    /// every file pane on this connection.
+    pub async fn browse(&self) -> Result<Arc<RemoteFs>> {
+        self.browse
+            .get_or_try_init(|| async {
+                let ch = self.open_session_channel().await?;
+                ch.request_subsystem(true, "sftp").await?;
+                Ok(Arc::new(
+                    RemoteFs::new(RawSftpSession::new(ch.into_stream())).await?,
+                ))
+            })
+            .await
+            .cloned()
+    }
+
     /// The SFTP session for this connection, opened on first use and shared.
     pub async fn sftp(&self) -> Result<Arc<SftpSession>> {
         self.sftp
@@ -216,6 +234,20 @@ impl Connection {
             tracing::debug!(error = %e, "SFTP subsystem failed");
             Error::NoSftp
         })
+    }
+
+    /// Working directory of the shell tagged with `cwd::TAB_ENV=<tag>`
+    /// (Linux servers that accept `LC_*`). `None` if it can't be found.
+    pub async fn probe_cwd(&self, tag: &str) -> Result<Option<String>> {
+        let out = tokio::time::timeout(
+            Duration::from_secs(5),
+            self.exec(&crate::cwd::probe_command(tag)),
+        )
+        .await
+        .map_err(|_| Error::Timeout)??;
+        Ok(crate::cwd::pick_probe_result(&String::from_utf8_lossy(
+            &out.stdout,
+        )))
     }
 
     /// Run a command on its own channel and collect its output.

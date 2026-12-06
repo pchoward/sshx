@@ -10,6 +10,9 @@ pub struct PtyOptions {
     pub term: String,
     pub cols: u32,
     pub rows: u32,
+    /// Environment for the shell. Servers only accept names their `AcceptEnv`
+    /// lists (stock Debian/Ubuntu: `LANG LC_*`); refusals are ignored.
+    pub env: Vec<(String, String)>,
 }
 
 impl Default for PtyOptions {
@@ -18,6 +21,7 @@ impl Default for PtyOptions {
             term: "xterm-256color".into(),
             cols: 80,
             rows: 24,
+            env: Vec::new(),
         }
     }
 }
@@ -37,6 +41,9 @@ pub struct Shell {
 
 impl Shell {
     pub(crate) async fn start(ch: Channel<Msg>, pty: PtyOptions) -> Result<Self> {
+        for (k, v) in &pty.env {
+            ch.set_env(false, k.as_str(), v.as_str()).await?;
+        }
         ch.request_pty(true, &pty.term, pty.cols, pty.rows, 0, 0, &[])
             .await?;
         ch.request_shell(true).await?;

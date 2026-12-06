@@ -215,6 +215,7 @@ pub async fn run(
             term: "xterm-256color".into(),
             cols: req.cols.max(1),
             rows: req.rows.max(1),
+            env: Vec::new(),
         })
         .await
     {
