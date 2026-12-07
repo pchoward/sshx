@@ -1,13 +1,19 @@
-# SSHX v1 release candidate handoff
+# SSHX handoff (v1.0.0, 2026-12-07)
 
-Read first: `SPEC.md` (requirements), `CLAUDE.md` (layout, commands, conventions), `docs/decisions.md`,
+Read first: `SPEC.md` (requirements), `CLAUDE.md` (layout, commands, conventions), `docs/decisions.md` (D1–D21),
 `docs/plan.md` (phase table), `CHANGELOG.md`.
 
 ## State
+- All phases (0–7) are done and merged to `main`; `v1.0.0` is tagged. Releases are published with the
+  Release workflow (Actions → Release → Run workflow, tag) from the tag's CI installers; notes in `docs/releases/`.
 - Phase 6 added desktop session import and export, Windows registry sources, and SCP fallback on servers that reject SFTP.
-- The v1 candidate adds terminal schemes, split panes, tear-off windows, optional session-file encryption,
-  the app menu and remote executable action, and cross-platform installer artifacts.
-- Verify the candidate commit in GitHub Actions. Use the corresponding CI artifact checksums when preparing a release.
+- Phase 7 added terminal schemes, split panes, tear-off windows, optional session-file encryption,
+  the app menu and remote executable action, and cross-platform installers.
+
+## Open items for the owner
+- Code signing: deferred by the owner (personal use); nice-to-have for later (D21).
+- Master password has no recovery and the dialog doesn't warn about it (D20).
+- Earlier review items: in-place saves, sudo-save approach, editor without TS/CSS/HTML IntelliSense (D17).
 
 ## Hard rules from the owner (do not break)
 - No GPL code copied (research/ has Netcatty and muon-ssh: ideas only).

@@ -1,0 +1,49 @@
+# Publish a GitHub Release from the installers that CI already built for a tag.
+# Run it from the Actions tab (Release → Run workflow) after the tag's CI run is green.
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to release (e.g. v1.0.0); its CI run must have succeeded"
+        required: true
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      # Default branch: release notes live in docs/releases/<tag>.md there.
+      - uses: actions/checkout@v4
+      - name: Find the tag's successful CI run
+        id: run
+        run: |
+          sha=$(gh api "repos/${{ github.repository }}/commits/$TAG" --jq .sha)
+          id=$(gh api "repos/${{ github.repository }}/actions/workflows/ci.yml/runs?head_sha=$sha&status=success" --jq '.workflow_runs[0].id')
+          if [ -z "$id" ] || [ "$id" = null ]; then echo "No successful CI run for $TAG ($sha)"; exit 1; fi
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+      - name: Collect installers
+        run: |
+          mkdir -p dl out
+          gh run download "${{ steps.run.outputs.id }}" -R "${{ github.repository }}" -p 'sshx-*' -D dl
+          for d in dl/*; do (cd "$d" && sha256sum -c SHA256SUMS.txt); done
+          find dl -type f ! -name SHA256SUMS.txt -exec cp {} out/ \;
+          v="${TAG#v}"
+          [ -f out/sshx-portable.exe ] && mv out/sshx-portable.exe "out/sshx_${v}_x64_portable.exe"
+          (cd out && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt)
+      - name: Publish the release
+        run: |
+          notes="docs/releases/$TAG.md"
+          [ -f "$notes" ] || notes=/dev/null
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" out/* --clobber
+          else
+            gh release create "$TAG" out/* --title "sshx $TAG" --notes-file "$notes" --verify-tag
+          fi
