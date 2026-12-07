@@ -10,6 +10,7 @@ import { isTauri } from "../api/backend";
 import { detachTabWindow } from "../lib/tabWindows";
 import { ImportDialog } from "./ImportDialog";
 import { SessionProtectionDialog } from "./SessionProtection";
+import { useUpdates } from "../store/updates";
 
 export function Toolbar() {
   const [host, setHost] = useState("");
@@ -46,6 +47,7 @@ export function Toolbar() {
             <hr />
             <button onClick={() => { setMenu(false); setAppearance(true); }}>Appearance…</button>
             <button onClick={() => { setMenu(false); setProtectionOpen(true); }}>Session protection…</button>
+            <button onClick={() => { setMenu(false); useUpdates.getState().openDialog(true); void useUpdates.getState().check(); }}>Check for updates…</button>
             <button disabled={!active} onClick={() => { setMenu(false); if (active) a.closeTab(active.id); }}>Close tab</button>
           </div>
         </>}

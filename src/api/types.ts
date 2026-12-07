@@ -205,6 +205,20 @@ export interface AppInfo {
   keychainError: string | null;
 }
 
+// ---- updates (src-tauri/src/updater.rs)
+export interface UpdateInfo {
+  version: string;
+  currentVersion: string;
+  notes: string | null;
+  date: string | null;
+  /** Set when this copy can't install updates itself (e.g. the portable .exe). */
+  manualReason: string | null;
+}
+export type UpdateProgress =
+  | { kind: "started"; total: number | null }
+  | { kind: "chunk"; downloaded: number }
+  | { kind: "installing" };
+
 // ---- files (crates/core/src/fs.rs, src-tauri/src/files.rs)
 
 export type FileKind = "file" | "dir" | "symlink" | "other";

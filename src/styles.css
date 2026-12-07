@@ -377,3 +377,9 @@ button.icon.on.danger { color: var(--danger); background: rgba(229, 83, 75, .15)
 .watch-row.conflict .muted, .watch-row.error .muted { color: var(--danger); }
 .tab-dirty { color: var(--accent); font-size: 9px; }
 .protect-warning { margin: 10px 0 6px; padding: 8px 10px; border-radius: 4px; background: var(--warn-bg); color: var(--fg); }
+
+.update-banner { border-top: 1px solid var(--border); }
+.update-progress { display: inline-flex; align-items: center; gap: 8px; }
+.update-progress progress { width: 160px; }
+.update-notes { white-space: pre-wrap; max-height: 240px; overflow: auto; background: var(--bg2); padding: 8px; border-radius: 4px; font-size: 12px; }
+.update-auto { display: inline-flex; align-items: center; gap: 6px; }

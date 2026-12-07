@@ -16,6 +16,8 @@ Download a package from [GitHub Releases](https://github.com/pchoward/sshx/relea
 
 Each release includes `SHA256SUMS.txt` for verification.
 
+**Updates:** from v1.1, sshx checks for a new version at startup and installs it when you agree (Menu → Check for updates; you can turn the startup check off there). Updates are signed and verified before installing. The portable `.exe` can't update itself: download the new one.
+
 **The packages are not code-signed yet.** On Windows, SmartScreen may say "Windows protected your PC": choose **More info → Run anyway**. On macOS, the first start is blocked: right-click the app in Applications, choose **Open**, then **Open** again (or allow it in System Settings → Privacy & Security). After that it starts normally.
 
 ## Get started

@@ -171,3 +171,13 @@
 - Colour schemes are imported from iTerm2 (`.itermcolors`) and Windows Terminal (JSON) and stored in the UI's local preferences, not in `sessions.json`.
 - "Run in terminal" for remote executable files asks for confirmation before typing the command.
 - Installers are built by CI on version tags (MSI and portable EXE, DMG for Intel and Apple Silicon, AppImage and DEB) with SHA-256 checksums. **They are not code-signed**: Windows SmartScreen warns, and macOS blocks the first start until you right-click → Open. Signing needs an Apple Developer account and a Windows code-signing certificate. **Owner's decision (2026-12-07): not needed for now (personal use); a nice-to-have for later.**
+
+## D22 – Auto-update (v1.1)
+
+- Tauri's updater plugin. The app fetches `latest.json` from the latest GitHub Release (`releases/latest/download/latest.json`): a plain GET with no ID or user data, at startup (5 s in, silent on errors) unless the user turns it off in the Updates dialog, and from Menu → Check for updates.
+- Every package is signed in CI with a minisign key that is **separate from OS code signing** and free: the private key is the `TAURI_SIGNING_PRIVATE_KEY` repository secret, the public key is built into the app (`plugins.updater.pubkey` in `src-tauri/tauri.conf.json`). The app installs only packages whose signature matches. Without the secret, CI still builds unsigned packages and the release gets no `latest.json`.
+- The Release workflow writes `latest.json` from the `.sig` files (`.github/scripts/update-manifest.py`). macOS updates use `sshx_<version>_<arch>.app.tar.gz` (both architectures' archives are otherwise named `sshx.app.tar.gz`).
+- Install: MSI (the installer closes and reopens sshx), macOS app bundle, AppImage (replaced in place), DEB (`pkexec dpkg -i`, asks for the admin password). The **portable .exe** can't update itself (installing the MSI would make a second copy): it shows the new version and opens the download page.
+- The user is told how many open connections a restart will close. "Skip this version" hides the banner for that version only.
+- **Review:** the check is on by default. It reveals your IP address and that you use sshx to GitHub, like opening the releases page would; nothing else is sent. Lose the private key and existing installs can't auto-update any more (you'd ship a new key and everyone reinstalls once), so keep a backup of it.
+- v1.0.0 has no updater: moving to the first release with it is a manual install, once.

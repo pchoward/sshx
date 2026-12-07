@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Auto-update: sshx checks GitHub Releases at startup (can be turned off) and from Menu → Check for updates. Updates are signed with sshx's own update key and verified before installing, then sshx restarts. Works for the MSI, the DMG app, the AppImage and the DEB; the portable .exe links to the download page instead.
 - The master password dialog now warns that a forgotten master password can't be recovered, and requires you to confirm that before encrypting or changing it.
 
 ## v1.0.0 release candidate · Phase 7

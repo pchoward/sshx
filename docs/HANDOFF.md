@@ -1,6 +1,6 @@
 # SSHX handoff (v1.0.0, 2026-12-07)
 
-Read first: `SPEC.md` (requirements), `CLAUDE.md` (layout, commands, conventions), `docs/decisions.md` (D1–D21),
+Read first: `SPEC.md` (requirements), `CLAUDE.md` (layout, commands, conventions), `docs/decisions.md` (D1–D22),
 `docs/plan.md` (phase table), `CHANGELOG.md`.
 
 ## State
@@ -11,6 +11,9 @@ Read first: `SPEC.md` (requirements), `CLAUDE.md` (layout, commands, conventions
   the app menu and remote executable action, and cross-platform installers.
 
 ## Open items for the owner
+- Auto-update (D22) needs the update signing key: `npx tauri signer generate -w ~/.tauri/sshx.key`, keep a backup,
+  add the private key (file contents) as the repository secret `TAURI_SIGNING_PRIVATE_KEY` and its password as
+  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, and put the public key (`sshx.key.pub` contents) in `plugins.updater.pubkey` in `src-tauri/tauri.conf.json`.
 - Code signing: deferred by the owner (personal use); nice-to-have for later (D21).
 - Earlier review items: in-place saves, sudo-save approach, editor without TS/CSS/HTML IntelliSense (D17).
 

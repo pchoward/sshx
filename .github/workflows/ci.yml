@@ -151,6 +151,11 @@ jobs:
       matrix:
         os: [windows-latest, macos-latest, macos-15-intel, ubuntu-22.04]
     runs-on: ${{ matrix.os }}
+    env:
+      # Update signing (auto-update). Without the secret (forks, before it is
+      # set up) the packages are built unsigned and can't be auto-installed.
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -162,6 +167,14 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm test
+      - name: Sign updates when the key is available
+        shell: bash
+        run: |
+          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            echo "SSHX_BUNDLE_CONFIG=--config src-tauri/tauri.updater.conf.json" >> "$GITHUB_ENV"
+          else
+            echo "::warning::TAURI_SIGNING_PRIVATE_KEY is not set: packages are not signed for auto-update"
+          fi
       - name: Linux packaging dependencies
         if: runner.os == 'Linux'
         run: |
@@ -171,12 +184,14 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          npx tauri build --bundles msi
+          $extra = if ($env:SSHX_BUNDLE_CONFIG) { $env:SSHX_BUNDLE_CONFIG -split ' ' } else { @() }
+          npx tauri build --bundles msi @extra
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           New-Item -ItemType Directory -Path packages | Out-Null
           $msi = Get-ChildItem target/release/bundle/msi/*.msi -ErrorAction Stop
           if (-not $msi) { throw 'MSI was not built' }
           Copy-Item $msi.FullName packages
+          Copy-Item target/release/bundle/msi/*.msi.sig packages -ErrorAction SilentlyContinue
           Copy-Item target/release/sshx-app.exe packages/sshx-portable.exe -ErrorAction Stop
           Get-ChildItem packages -File | ForEach-Object {
             $hash = Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256
@@ -185,25 +200,33 @@ jobs:
       - name: Build and verify macOS package
         if: runner.os == 'macOS'
         run: |
-          npx tauri build --bundles dmg
+          npx tauri build --bundles app,dmg $SSHX_BUNDLE_CONFIG
           mkdir packages
           cp target/release/bundle/dmg/*.dmg packages/
+          # Updater archive: both architectures name it sshx.app.tar.gz, so
+          # name it after the dmg (sshx_<version>_<arch>.app.tar.gz).
+          if [ -f target/release/bundle/macos/sshx.app.tar.gz.sig ]; then
+            base="$(basename packages/*.dmg .dmg)"
+            cp target/release/bundle/macos/sshx.app.tar.gz "packages/$base.app.tar.gz"
+            cp target/release/bundle/macos/sshx.app.tar.gz.sig "packages/$base.app.tar.gz.sig"
+          fi
           for dmg in packages/*.dmg; do hdiutil verify "$dmg"; done
-          (cd packages && shasum -a 256 ./*.dmg > SHA256SUMS.txt)
+          (cd packages && shasum -a 256 ./* > ../SHA256SUMS.txt && mv ../SHA256SUMS.txt .)
       - name: Build and verify Linux packages
         if: runner.os == 'Linux'
         env:
           APPIMAGE_EXTRACT_AND_RUN: "1"
         run: |
-          npx tauri build --bundles appimage,deb
+          npx tauri build --bundles appimage,deb $SSHX_BUNDLE_CONFIG
           mkdir packages
           cp target/release/bundle/appimage/*.AppImage target/release/bundle/deb/*.deb packages/
+          cp target/release/bundle/appimage/*.AppImage.sig target/release/bundle/deb/*.deb.sig packages/ 2>/dev/null || true
           for package in packages/*.deb; do dpkg-deb --info "$package"; done
           work="$(mktemp -d)"
           for package in "$PWD"/packages/*.AppImage; do
             (cd "$work" && "$package" --appimage-extract >/dev/null && test -x squashfs-root/AppRun)
           done
-          (cd packages && sha256sum ./*.AppImage ./*.deb > SHA256SUMS.txt)
+          (cd packages && sha256sum ./* > ../SHA256SUMS.txt && mv ../SHA256SUMS.txt .)
       - uses: actions/upload-artifact@v4
         with:
           name: sshx-${{ runner.os }}-${{ runner.arch }}
