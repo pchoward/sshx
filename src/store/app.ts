@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { backend } from "../api/backend";
 import { onTransfersFinished, useQueue } from "./queue";
 import { readTerminalScheme, storeTerminalScheme, type TerminalScheme } from "../lib/terminalSchemes";
+import { readTerminalDefaults, storeTerminalDefaults, withDefaults, type TerminalDefaults } from "../lib/terminalDefaults";
 import { createSplit, focusPane, splitRatio, type PaneSplit, type SplitDirection } from "../lib/paneLayout";
 import type {
   AppInfo,
@@ -26,6 +27,7 @@ import {
   cloneWithNewIds,
   collectSessions,
   findNode,
+  mapTree,
   insertNode,
   moveNode,
   newFolder,
@@ -124,6 +126,8 @@ interface AppStore {
   confirm: ConfirmRequest | null;
   theme: Theme;
   terminalScheme: TerminalScheme | null;
+  /** Appearance → terminal defaults (new sessions and Quick connect). */
+  terminalDefaults: TerminalDefaults;
   sidebarCollapsed: boolean;
   /** Snippet button bar above the terminal. */
   buttonBar: boolean;
@@ -200,6 +204,9 @@ interface AppStore {
   askConfirm(c: ConfirmRequest | null): void;
   setTheme(t: Theme): void;
   setTerminalScheme(scheme: TerminalScheme | null): void;
+  setTerminalDefaults(d: TerminalDefaults): void;
+  /** Copy the terminal defaults into every saved session; returns how many. */
+  applyTerminalDefaultsToAll(): number;
   toggleSidebar(): void;
   setFindOpen(open: boolean): void;
   setError(e: string | null): void;
@@ -213,8 +220,6 @@ export const errInfo = (e: unknown): { message: string; detail: string } =>
   typeof e === "object" && e && "message" in e
     ? { message: String((e as CmdError).message), detail: String((e as CmdError).detail ?? "") }
     : { message: String(e), detail: "" };
-
-const defaultTerminal = newSession().terminal;
 
 function activate(state: AppStore, id: string) {
   if (state.detached.has(id)) return { activeTabId: state.activeTabId, split: state.split };
@@ -266,6 +271,7 @@ export const useApp = create<AppStore>((set, get) => {
     confirm: null,
     theme: (localStorage.getItem("sshx.theme") as Theme) || "system",
     terminalScheme: readTerminalScheme(),
+    terminalDefaults: readTerminalDefaults(),
     sidebarCollapsed: false,
     buttonBar: localStorage.getItem("sshx.buttonBar") === "1",
     broadcast: false,
@@ -550,7 +556,7 @@ export const useApp = create<AppStore>((set, get) => {
         kind: "terminal",
         title: username ? `${username}@${host}` : host,
         quick: { host, port, username },
-        terminal: defaultTerminal,
+        terminal: newSession().terminal,
       });
     },
 
@@ -707,6 +713,21 @@ export const useApp = create<AppStore>((set, get) => {
     setTerminalScheme(terminalScheme) {
       storeTerminalScheme(terminalScheme);
       set({ terminalScheme });
+    },
+    setTerminalDefaults(terminalDefaults) {
+      storeTerminalDefaults(terminalDefaults);
+      set({ terminalDefaults: readTerminalDefaults() });
+    },
+    applyTerminalDefaultsToAll() {
+      const d = get().terminalDefaults;
+      let n = 0;
+      const nodes = mapTree(get().tree.nodes, (node) => {
+        if (node.type !== "session") return node;
+        n++;
+        return { ...node, terminal: withDefaults(node.terminal, d) };
+      });
+      if (n) persist(nodes);
+      return n;
     },
 
     toggleButtonBar() {

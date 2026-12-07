@@ -1,6 +1,7 @@
 // Pure operations on the session tree (no React, unit-tested).
 
 import type { Folder, SessionConfig, TreeNode, Uuid } from "../api/types";
+import { readTerminalDefaults } from "./terminalDefaults";
 
 export const uuid = (): Uuid =>
   typeof crypto !== "undefined" && "randomUUID" in crypto
@@ -24,16 +25,9 @@ export function newSession(partial: Partial<SessionConfig> = {}): SessionConfig 
     forwards: [],
     snippets: [],
     terminal: {
-      fontFamily: "Cascadia Mono, Consolas, Menlo, DejaVu Sans Mono, monospace",
-      fontSize: 14,
-      scrollback: 10000,
-      cursorStyle: "block",
-      cursorBlink: true,
+      ...readTerminalDefaults(),
       backspace: "del",
-      bell: "visual",
       answerback: "",
-      copyOnSelect: false,
-      rightClickPaste: false,
     },
     logging: { enabled: false, pathTemplate: "%S_%Y%M%D_%h%m%s.log", timestamps: false },
     ...partial,
