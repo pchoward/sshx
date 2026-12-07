@@ -113,7 +113,9 @@ fn decode_saved_password(encoded: &str, username: &str, host: &str) -> Option<Se
     let decoded = Zeroizing::new(
         encoded
             .as_bytes()
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|pair| {
                 let hex = std::str::from_utf8(pair).ok()?;
                 Some(u8::from_str_radix(hex, 16).ok()? ^ 0x5c)
