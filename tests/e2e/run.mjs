@@ -226,6 +226,10 @@ try {
     const fields = await $(".modal input[type=password]");
     await type(fields[0], password);
     await type(fields[1], password);
+    // Required acknowledgement: forgotten master passwords can't be recovered.
+    const encrypt = () => js(`return [...document.querySelectorAll('.modal button')].find(b=>b.innerText.trim()==='Encrypt saved sessions').disabled`);
+    if (!(await encrypt())) throw new Error("encrypt allowed before the no-recovery warning was acknowledged");
+    await click(await one("[data-testid=protect-understood]"));
     await clickText(".modal button", "Encrypt saved sessions");
     await waitFor("session protection dialog closes", async () => !(await modalTitle()), 30000);
     const sessionFile = join(dataDir, "sessions.json");

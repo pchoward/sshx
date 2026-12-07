@@ -376,3 +376,4 @@ button.icon.on.danger { color: var(--danger); background: rgba(229, 83, 75, .15)
 .watch-row:nth-child(even) { background: var(--bg); }
 .watch-row.conflict .muted, .watch-row.error .muted { color: var(--danger); }
 .tab-dirty { color: var(--accent); font-size: 9px; }
+.protect-warning { margin: 10px 0 6px; padding: 8px 10px; border-radius: 4px; background: var(--warn-bg); color: var(--fg); }

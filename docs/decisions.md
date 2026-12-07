@@ -162,7 +162,7 @@
 
 - Optional. It encrypts `sessions.json` (session settings, folders, buttons, highlight rules, bookmarks) with XChaCha20-Poly1305 and a key from Argon2id (64 MiB, 3 passes). A fresh nonce is used for every save. SSH passwords and passphrases stay in the OS keychain as before, so they don't depend on the master password.
 - The master password is never stored; you type it at each start. Not encrypted: `known_hosts`, `queue.json` (server names and paths of pending transfers), session logs, and UI preferences.
-- **Review:** there is no recovery. If the master password is forgotten, the saved session settings are lost (the keychain entries remain but can't be matched up without the settings). The dialog doesn't say this yet.
+- **Review:** there is no recovery. If the master password is forgotten, the saved session settings are lost (the keychain entries remain but can't be matched up without the settings). The dialog says so and requires a tick to confirm before setting or changing it.
 
 ## D21 – Windows, panes and appearance (Phase 7)
 
