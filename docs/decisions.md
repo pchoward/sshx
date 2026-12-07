@@ -168,7 +168,7 @@
 
 - Split panes show two existing tabs side by side or stacked; they share the tabs' connections.
 - Tear-off windows: the main window keeps owning the tab and its connection; the detached window shows it and sends input back. Closing the detached window returns the tab to the main window. An editor with unsaved changes can't be detached.
-- Colour schemes are imported from iTerm2 (`.itermcolors`) and Windows Terminal (JSON) and stored in the UI's local preferences, not in `sessions.json`.
+- Colour schemes: 15 built-in ones (values from each theme's MIT/permissive palette; `src/lib/builtinSchemes.ts`), or imported from iTerm2 (`.itermcolors`) and Windows Terminal (JSON) and stored in the UI's local preferences, not in `sessions.json`.
 - "Run in terminal" for remote executable files asks for confirmation before typing the command.
 - Installers are built by CI on version tags (MSI and portable EXE, DMG for Intel and Apple Silicon, AppImage and DEB) with SHA-256 checksums. **They are not code-signed**: Windows SmartScreen warns, and macOS blocks the first start until you right-click → Open. Signing needs an Apple Developer account and a Windows code-signing certificate. **Owner's decision (2026-12-07): not needed for now (personal use); a nice-to-have for later.**
 
@@ -181,3 +181,8 @@
 - The user is told how many open connections a restart will close. "Skip this version" hides the banner for that version only.
 - **Review:** the check is on by default. It reveals your IP address and that you use sshx to GitHub, like opening the releases page would; nothing else is sent. Lose the private key and existing installs can't auto-update any more (you'd ship a new key and everyone reinstalls once), so keep a backup of it.
 - v1.0.0 has no updater: moving to the first release with it is a manual install, once.
+
+## D23 – Terminal defaults (v1.1)
+
+- Appearance holds defaults for font, size, cursor, scrollback, bell and mouse behaviour (UI preferences, not `sessions.json`). New sessions and Quick connect copy them; saved sessions keep their own values, since a router session may deliberately differ. "Apply to all saved sessions" overwrites those fields in every session after an inline confirmation; backspace and answerback (device-specific) are never touched.
+- **Review:** this is copy-on-create, not live inheritance: changing a default later doesn't change existing sessions unless you apply it.

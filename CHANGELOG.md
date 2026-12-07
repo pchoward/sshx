@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- Appearance: 15 built-in terminal colour schemes (Campbell, Catppuccin Latte/Mocha, Dracula, Gruvbox Dark/Light, Nord, One Half Dark/Light, Solarized Dark/Light, Tango Dark/Light, Tokyo Night, Ubuntu) with a live preview; picking one recolours open terminals at once. Import from iTerm2/Windows Terminal stays.
+- Appearance: terminal defaults (font, size, cursor, scrollback, bell, mouse) used by new sessions and Quick connect, with an option to apply them to all saved sessions.
 - Auto-update: sshx checks GitHub Releases at startup (can be turned off) and from Menu → Check for updates. Updates are signed with sshx's own update key and verified before installing, then sshx restarts. Works for the MSI, the DMG app, the AppImage and the DEB; the portable .exe links to the download page instead.
 - The master password dialog now warns that a forgotten master password can't be recovered, and requires you to confirm that before encrypting or changing it.
 

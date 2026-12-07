@@ -383,3 +383,14 @@ button.icon.on.danger { color: var(--danger); background: rgba(229, 83, 75, .15)
 .update-progress progress { width: 160px; }
 .update-notes { white-space: pre-wrap; max-height: 240px; overflow: auto; background: var(--bg2); padding: 8px; border-radius: 4px; font-size: 12px; }
 .update-auto { display: inline-flex; align-items: center; gap: 6px; }
+
+.appearance-heading { margin: 16px 0 6px; font-size: 13px; }
+.appearance-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.appearance-row > select { flex: 1; min-width: 200px; }
+.appearance-row .check { margin: 0; gap: 4px; }
+.button-like { display: inline-flex; align-items: center; padding: 3px 10px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg); cursor: pointer; }
+.button-like:hover { background: var(--bg2); }
+.terminal-scheme-sample { margin-top: 8px; line-height: 1.4; white-space: pre; overflow: hidden; }
+.preview-cursor { display: inline-block; width: 0.6em; }
+.scheme-swatches { display: grid; grid-template-columns: repeat(8, 1fr); gap: 3px; margin-top: 8px; }
+.scheme-swatches span { height: 12px; border-radius: 2px; border: 1px solid rgba(128,128,128,.3); }
