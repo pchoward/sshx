@@ -8,6 +8,8 @@ import { IconBroadcast, IconButtons, IconFiles, IconPlay, IconRecord, IconRefres
 import { AppearanceDialog } from "./AppearanceDialog";
 import { isTauri } from "../api/backend";
 import { detachTabWindow } from "../lib/tabWindows";
+import { ImportDialog } from "./ImportDialog";
+import { SessionProtectionDialog } from "./SessionProtection";
 
 export function Toolbar() {
   const [host, setHost] = useState("");
@@ -16,6 +18,9 @@ export function Toolbar() {
   const a = useApp.getState();
   const active = useApp((s) => s.tabs.find((t) => t.id === s.activeTabId));
   const [appearance, setAppearance] = useState(false);
+  const [menu, setMenu] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [protectionOpen, setProtectionOpen] = useState(false);
   const buttonBar = useApp((s) => s.buttonBar);
   const broadcast = useApp((s) => s.broadcast);
 
@@ -27,6 +32,24 @@ export function Toolbar() {
 
   return (
     <div className="toolbar">
+      <div className="app-menu">
+        <button aria-expanded={menu} onClick={() => setMenu((open) => !open)}>Menu</button>
+        {menu && <>
+          <div className="menu-backdrop" onClick={() => setMenu(false)} />
+          <div className="menu" onKeyDown={(event) => { if (event.key === "Escape") setMenu(false); }}>
+            <button autoFocus onClick={() => { setMenu(false); a.newSessionDialog(); }}>New session…</button>
+            <button onClick={() => { setMenu(false); setImportOpen(true); }}>Import sessions…</button>
+            <button onClick={() => {
+              setMenu(false);
+              void a.exportSessions().catch((error) => a.setError(String(error)));
+            }}>Export sessions…</button>
+            <hr />
+            <button onClick={() => { setMenu(false); setAppearance(true); }}>Appearance…</button>
+            <button onClick={() => { setMenu(false); setProtectionOpen(true); }}>Session protection…</button>
+            <button disabled={!active} onClick={() => { setMenu(false); if (active) a.closeTab(active.id); }}>Close tab</button>
+          </div>
+        </>}
+      </div>
       <button className="icon" title="Show/hide sessions" onClick={() => a.toggleSidebar()}><IconSidebar /></button>
       <form className="quick" onSubmit={(e) => { e.preventDefault(); go(); }}>
         <span className="quick-label">Quick connect</span>
@@ -97,6 +120,8 @@ export function Toolbar() {
         <IconTheme />
       </button>
       {appearance && <AppearanceDialog onClose={() => setAppearance(false)} />}
+      {importOpen && <ImportDialog onClose={() => setImportOpen(false)} />}
+      {protectionOpen && <SessionProtectionDialog onClose={() => setProtectionOpen(false)} />}
     </div>
   );
 }
@@ -245,6 +270,7 @@ export function StatusBar() {
         </span>
       )}
       {i && i.keepaliveSecs > 0 && <span className="muted">keepalive {i.keepaliveSecs}s</span>}
+      {tab.cwd && <span className="status-cwd mono" title={tab.cwd}>{tab.cwd}</span>}
       {i?.route && <span className="muted" data-testid="route" title={i.route}>{i.route}</span>}
       {i?.legacyAlgorithms && <span className="warn" title="This session allows weak legacy algorithms">⚠ legacy algorithms allowed</span>}
       {tab.logPath && <span className="rec" title={tab.logPath}>● logging</span>}

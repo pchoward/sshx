@@ -8,6 +8,8 @@
 - Added CI builds for Windows MSI and portable EXE, macOS DMG, and Linux AppImage and DEB, with package checks and SHA-256 files. Added a README with desktop screenshots.
 - Updated Monaco’s HTML sanitizer dependency to a patched release.
 - Added optional master-password protection for saved sessions using Argon2id and XChaCha20-Poly1305. SSH credentials remain in the OS keychain.
+- Added an app menu, current-directory status, and a confirmed Run in terminal action for remote executable files.
+- Fixed a Clippy warning in the WinSCP saved-password decoder. No behavior change.
 
 ## Phase 6 – In progress
 
@@ -16,6 +18,7 @@
 - Added core FileZilla and SecureCRT parsers, plus portable sshx session JSON with remapped IDs and jump routes.
 - Added session-tree Import and Export controls. Imports preview selectable sessions, preserve folders, include required jump hosts, and offer explicit keychain consent for supported saved passwords.
 - Added automatic SCP fallback when the server rejects the SFTP subsystem. The file browser shows a banner and uses the shared transfer queue for upload and download on the existing SSH connection.
+- Added keychain opt-in for WinSCP saved passwords that can be read from registry or INI records. Passwords protected by a source application are reported as unavailable when the importer cannot read them.
 
 ## Phase 5 – Power features (2026-12-06)
 ### Connections

@@ -169,6 +169,8 @@ pub struct ConnectRequest {
     pub conn_id: Option<String>,
     /// Terminal: `cd` here after the shell starts ("Open terminal here").
     pub start_dir: Option<String>,
+    /// An explicitly confirmed file to execute in a new terminal.
+    pub run_path: Option<String>,
     #[serde(default = "default_cols")]
     pub cols: u32,
     #[serde(default = "default_rows")]

@@ -56,6 +56,7 @@ export interface PaneAction {
   run: (paths: string[], entries: FileEntry[]) => void;
   /** Shown for an empty selection too (acts on the current folder). */
   folderLevel?: boolean;
+  visible?: (entries: FileEntry[]) => boolean;
 }
 
 interface Props {
@@ -735,7 +736,7 @@ export function FilePane(p: Props) {
             ...(menu.onRow && selEntries.length === 1 && isDirLike(selEntries[0]) ? [{ label: "Open", run: () => open(selEntries[0]) }] : []),
             ...(menu.onRow && p.send ? [{ label: `${p.send.label} (F5)`, run: () => p.send!.run(selPaths, selEntries) }] : []),
             ...(p.actions ?? [])
-              .filter((a) => menu.onRow || a.folderLevel)
+              .filter((a) => (menu.onRow || a.folderLevel) && (!a.visible || a.visible(menu.onRow ? selEntries : [])))
               .map((a) => ({ label: a.label, run: () => (menu.onRow ? a.run(selPaths, selEntries) : a.run([], [])) })),
             null,
             ...(menu.onRow && selEntries.length === 1 ? [{ label: "Rename (F2)", run: () => setRenaming(selEntries[0].path) }] : []),

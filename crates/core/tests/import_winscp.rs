@@ -3,13 +3,14 @@ use sshx_core::sessions::Node;
 
 #[test]
 fn reads_win_scp_folders_from_both_sources() {
-    for (nodes, count) in [
+    for (imported, count) in [
         (parse_ini(include_str!("fixtures/winscp.ini")), 2),
         (
             parse_registry_export(include_str!("fixtures/winscp.reg")),
             1,
         ),
     ] {
+        let nodes = imported.nodes;
         let [Node::Folder(work)] = nodes.as_slice() else {
             panic!("expected one root folder");
         };
@@ -27,6 +28,10 @@ fn reads_win_scp_folders_from_both_sources() {
         assert_eq!(primary.username, "deploy");
         assert_eq!(primary.port, 2200);
         assert_eq!(
+            imported.passwords[&primary.id].expose_secret(),
+            "fixture-value"
+        );
+        assert_eq!(
             primary.auth.key_path.as_deref(),
             Some(r"C:\keys\deploy.ppk")
         );
@@ -36,4 +41,13 @@ fn reads_win_scp_folders_from_both_sources() {
                 .contains("fixture-value")
         );
     }
+}
+use secrecy::ExposeSecret;
+
+#[test]
+fn reports_unavailable_win_scp_passwords() {
+    let input = include_str!("fixtures/winscp.ini").replace("UserName=deploy", "UserName=other");
+    let parsed = parse_ini(&input);
+    assert!(parsed.passwords.is_empty());
+    assert_eq!(parsed.unavailable_passwords, 1);
 }
