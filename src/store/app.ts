@@ -14,6 +14,7 @@ import type {
   SessionConfig,
   Snippet,
   SessionTree,
+  SessionProtection,
   TabEvent,
   TabKind,
   TabState,
@@ -111,6 +112,7 @@ interface AppStore {
   activeTabId: string | null;
   split: PaneSplit | null;
   detached: ReadonlySet<string>;
+  sessionProtection: SessionProtection | null;
   editorReloads: Readonly<Record<string, number>>;
   prompts: Prompt[];
   editing: { session: SessionConfig; isNew: boolean; parentId: Uuid | null } | null;
@@ -140,6 +142,8 @@ interface AppStore {
   setTree(nodes: TreeNode[]): void;
   applyImport(id: Uuid, selected: Uuid[], folder: string, includePasswords: boolean): Promise<void>;
   exportSessions(): Promise<void>;
+  unlockSessions(password: string): Promise<void>;
+  protectSessions(current: string | null, password: string | null): Promise<void>;
   select(id: Uuid, mode: "single" | "toggle" | "range", visibleIds?: Uuid[]): void;
   setSearch(s: string): void;
   toggleFolder(id: Uuid): void;
@@ -249,6 +253,7 @@ export const useApp = create<AppStore>((set, get) => {
     activeTabId: null,
     split: null,
     detached: new Set(),
+    sessionProtection: null,
     editorReloads: {},
     prompts: [],
     editing: null,
@@ -269,8 +274,12 @@ export const useApp = create<AppStore>((set, get) => {
       b.onPrompt((p) => get().pushPrompt(p));
       b.onPromptClosed((id) => get().dropPrompt(id));
       try {
-        const [info, tree] = await Promise.all([b.appInfo(), b.sessionsLoad()]);
-        set({ info, tree });
+        const [info, sessionProtection] = await Promise.all([b.appInfo(), b.sessionsProtection()]);
+        if (sessionProtection === "locked") {
+          set({ info, sessionProtection });
+        } else {
+          set({ info, sessionProtection, tree: await b.sessionsLoad() });
+        }
       } catch (e) {
         set({ error: String(e) });
       }
@@ -285,6 +294,14 @@ export const useApp = create<AppStore>((set, get) => {
       await sessionWrite;
       await (await backend()).exportSessions();
     },
+    unlockSessions: async (password) => {
+      const tree = await (await backend()).sessionsUnlock(password);
+      set({ tree, sessionProtection: "unlocked" });
+    },
+    protectSessions: (current, password) => serializeSessionWrite(async () => {
+      const sessionProtection = await (await backend()).sessionsSetProtection(current, password);
+      set({ sessionProtection });
+    }),
 
     select(id, mode, visibleIds) {
       const { selected, anchor } = get();

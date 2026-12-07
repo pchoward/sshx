@@ -40,7 +40,7 @@
 ## D3 – Secrets and host keys (Phase 2)
 
 - Secrets use the `keyring` crate (Windows Credential Manager, macOS Keychain, Secret Service on Linux) under service `sshx`, key `session:<id>:password|key-passphrase`. A password is saved only after the login it was typed for succeeds.
-- **No file fallback.** If the keychain is unavailable (e.g. Linux without a Secret Service), the app says so and asks for the password each time. An encrypted file store would come with the optional master password (later phase).
+- **No file fallback.** If the keychain is unavailable (e.g. Linux without a Secret Service), the app says so and asks for the password each time. The optional master password encrypts session settings and does not change where SSH credentials are stored.
 - Host keys go to the app's own `known_hosts` (OpenSSH format, in the app data dir). `~/.ssh/known_hosts` is read so keys you already trust are recognized, but it is never written.
 - **Review:** a changed host key has no "accept the new key" button, only Close. The user has to delete the line named in the dialog. This is the strictest reading of "loud red block"; a guarded "Replace key…" (type the host name to confirm) could be added if you want it.
 

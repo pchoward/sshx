@@ -66,6 +66,7 @@ export interface Folder {
 }
 
 export type TreeNode = Folder | SessionConfig;
+export type SessionProtection = "off" | "locked" | "unlocked";
 
 export type ImportSource = "openSsh" | "putty" | "winScp" | "fileZilla" | "secureCrt" | "sshx";
 

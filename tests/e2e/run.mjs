@@ -220,6 +220,26 @@ try {
     }
   });
 
+  await test("optional master password encrypts and restores saved sessions", async () => {
+    const password = "fixture-only master password";
+    await clickText(".session-file-actions button", "Protection…");
+    const fields = await $(".modal input[type=password]");
+    await type(fields[0], password);
+    await type(fields[1], password);
+    await clickText(".modal button", "Encrypt saved sessions");
+    await waitFor("session protection dialog closes", async () => !(await modalTitle()), 30000);
+    const sessionFile = join(dataDir, "sessions.json");
+    const sealed = readFileSync(sessionFile);
+    if (sealed.subarray(0, 7).toString() !== "SSHXENC") throw new Error("session encryption header was missing");
+    if (sealed.includes("kc-save") || sealed.includes(password)) throw new Error("encrypted session file contained plaintext");
+    await clickText(".session-file-actions button", "Protection…");
+    await type(await one(".modal input[type=password]"), password);
+    await click(await one(".modal input[type=checkbox]"));
+    await clickText(".modal button", "Turn off protection");
+    await waitFor("protection is disabled", async () => !(await modalTitle()), 30000);
+    if (!readFileSync(sessionFile, "utf8").includes("kc-save")) throw new Error("session settings were not restored");
+  });
+
   await test("keyboard-interactive MFA (password + TOTP)", async () => {
     await openSession("mfa");
     for (let round = 0; round < 3; round++) {

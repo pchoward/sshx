@@ -278,6 +278,7 @@ export function mockBackend(): Backend {
   }, 100);
 
   let tree = sampleTree();
+  let masterPassword: string | null = null;
   let importId: string | null = null;
   let imported = sampleTree();
   const secrets = new Map<string, string>();
@@ -307,6 +308,16 @@ export function mockBackend(): Backend {
     sessionsLoad: async () => structuredClone(tree),
     sessionsSave: async (t) => {
       tree = structuredClone(t);
+    },
+    sessionsProtection: async () => masterPassword ? "unlocked" : "off",
+    sessionsUnlock: async (password) => {
+      if (password !== masterPassword) throw new Error("Incorrect master password");
+      return structuredClone(tree);
+    },
+    sessionsSetProtection: async (current, password) => {
+      if (current !== masterPassword) throw new Error("Incorrect master password");
+      masterPassword = password;
+      return password ? "unlocked" : "off";
     },
     pickImportFile: async () => "/home/me/example-sessions",
     importPreview: async () => {
