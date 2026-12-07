@@ -299,7 +299,7 @@ export function mockBackend(): Backend {
 
   return {
     appInfo: async () => ({
-      version: "0.1.0-mock",
+      version: "1.0.0-mock",
       dataDir: "(browser mock)",
       logDir: "(browser mock)/logs",
       keychainAvailable: true,

@@ -1,6 +1,6 @@
 # Changelog
 
-## Phase 7 – In progress
+## v1.0.0 release candidate · Phase 7
 
 - Added an Appearance dialog with system, light, and dark themes, plus terminal color scheme import from iTerm2 and Windows Terminal.
 - Added resizable side-by-side and stacked panes for existing terminal, browser, and editor tabs.
@@ -11,7 +11,7 @@
 - Added an app menu, current-directory status, and a confirmed Run in terminal action for remote executable files.
 - Fixed a Clippy warning in the WinSCP saved-password decoder. No behavior change.
 
-## Phase 6 – In progress
+## Phase 6 – Session import and SCP fallback
 
 - Added the core OpenSSH config importer for literal host aliases, including identity paths and saved-session jump chains. Fixture tests cover parsing, route resolution, and invalid jump routes.
 - Added core PuTTY and WinSCP importers for Windows registry exports and live registry entries, plus WinSCP INI backups with nested folders.

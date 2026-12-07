@@ -3,7 +3,13 @@ name: CI
 on:
   push:
     branches: [main, "claude/**", "phase-**"]
+    tags: ["v*"]
   pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
@@ -60,6 +66,33 @@ jobs:
           tests/e2e/run.sh
         env:
           SSHX_E2E_SHOTS: e2e-shots
+      - name: Measure 1 GiB SFTP throughput over the Docker bridge
+        if: github.ref == 'refs/heads/phase-7-v1-candidate' || startsWith(github.ref, 'refs/tags/v')
+        run: |
+          cid="$(docker compose -f tests/docker/compose.yml ps -q sshd)"
+          host="$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$cid")"
+          test -n "$host"
+          mkdir -p performance
+          bench/run.sh 1024 "$host" 22 | tee performance/sftp-1gib.txt
+          awk '
+            /^openssh/ { baseline[$2] = $3 }
+            /^sshx/ { client[$2] = $3 }
+            END {
+              for (direction in baseline) {
+                if (baseline[direction] <= 0 || !(direction in client)) exit 1
+                printf "%s: %.1f%% of OpenSSH\n", direction, 100*client[direction]/baseline[direction]
+                if (client[direction] < 0.8*baseline[direction]) failed = 1
+              }
+              if (!("Upload:" in baseline) || !("Download:" in baseline)) exit 1
+              exit failed
+            }
+          ' performance/sftp-1gib.txt | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always() && (github.ref == 'refs/heads/phase-7-v1-candidate' || startsWith(github.ref, 'refs/tags/v'))
+        with:
+          name: sftp-throughput
+          path: performance/
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         if: always()
         with:
