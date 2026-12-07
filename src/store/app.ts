@@ -1,6 +1,8 @@
 import { create } from "zustand";
 import { backend } from "../api/backend";
 import { onTransfersFinished, useQueue } from "./queue";
+import { readTerminalScheme, storeTerminalScheme, type TerminalScheme } from "../lib/terminalSchemes";
+import { createSplit, focusPane, splitRatio, type PaneSplit, type SplitDirection } from "../lib/paneLayout";
 import type {
   AppInfo,
   CmdError,
@@ -107,10 +109,14 @@ interface AppStore {
   renaming: Uuid | null;
   tabs: Tab[];
   activeTabId: string | null;
+  split: PaneSplit | null;
+  detached: ReadonlySet<string>;
+  editorReloads: Readonly<Record<string, number>>;
   prompts: Prompt[];
   editing: { session: SessionConfig; isNew: boolean; parentId: Uuid | null } | null;
   confirm: ConfirmRequest | null;
   theme: Theme;
+  terminalScheme: TerminalScheme | null;
   sidebarCollapsed: boolean;
   /** Snippet button bar above the terminal. */
   buttonBar: boolean;
@@ -166,6 +172,11 @@ interface AppStore {
   /** Disconnect but keep the tab (for Reconnect). */
   disconnect(id: string): void;
   activateTab(id: string): void;
+  splitWith(id: string, direction: SplitDirection): void;
+  resizeSplit(ratio: number): void;
+  closeSplit(): void;
+  detachTab(id: string): void;
+  reattachTab(id: string): void;
   reconnect(id: string): void;
   /** Stop auto-reconnecting; the tab stays, with its Reconnect button. */
   cancelReconnect(id: string): void;
@@ -178,6 +189,7 @@ interface AppStore {
 
   askConfirm(c: ConfirmRequest | null): void;
   setTheme(t: Theme): void;
+  setTerminalScheme(scheme: TerminalScheme | null): void;
   toggleSidebar(): void;
   setFindOpen(open: boolean): void;
   setError(e: string | null): void;
@@ -193,6 +205,11 @@ export const errInfo = (e: unknown): { message: string; detail: string } =>
     : { message: String(e), detail: "" };
 
 const defaultTerminal = newSession().terminal;
+
+function activate(state: AppStore, id: string) {
+  if (state.detached.has(id)) return { activeTabId: state.activeTabId, split: state.split };
+  return { activeTabId: id, split: focusPane(state.split, state.activeTabId, id) };
+}
 
 export const useApp = create<AppStore>((set, get) => {
   let sessionWrite = Promise.resolve();
@@ -210,7 +227,7 @@ export const useApp = create<AppStore>((set, get) => {
 
   const openTab = (tab: Omit<Tab, "id" | "state" | "logPath" | "connectSeq">) => {
     const t: Tab = { ...tab, id: uuid(), state: "connecting", logPath: null, connectSeq: 1 };
-    set((s) => ({ tabs: [...s.tabs, t], activeTabId: t.id }));
+    set((s) => ({ tabs: [...s.tabs, t], ...activate(s, t.id) }));
     return t.id;
   };
 
@@ -230,10 +247,14 @@ export const useApp = create<AppStore>((set, get) => {
     renaming: null,
     tabs: [],
     activeTabId: null,
+    split: null,
+    detached: new Set(),
+    editorReloads: {},
     prompts: [],
     editing: null,
     confirm: null,
     theme: (localStorage.getItem("sshx.theme") as Theme) || "system",
+    terminalScheme: readTerminalScheme(),
     sidebarCollapsed: false,
     buttonBar: localStorage.getItem("sshx.buttonBar") === "1",
     broadcast: false,
@@ -402,7 +423,7 @@ export const useApp = create<AppStore>((set, get) => {
       if (existing) {
         // Reuse the linked browser: show it in the terminal's folder.
         patchTab(existing.id, { startDir: cwd ?? existing.startDir, connectSeq: existing.connectSeq });
-        set({ activeTabId: existing.id });
+        get().activateTab(existing.id);
         if (cwd) window.dispatchEvent(new CustomEvent("sshx:navigate", { detail: { tabId: existing.id, path: cwd } }));
         return;
       }
@@ -424,7 +445,7 @@ export const useApp = create<AppStore>((set, get) => {
       if (!from?.info) return;
       const connId = from.info.connId;
       const open = get().tabs.find((t) => t.kind === "editor" && t.edit?.connId === connId && t.edit.path === path);
-      if (open) return set({ activeTabId: open.id });
+      if (open) return get().activateTab(open.id);
       const t: Tab = {
         id: uuid(),
         kind: "editor",
@@ -440,7 +461,7 @@ export const useApp = create<AppStore>((set, get) => {
         linkedTo: from.kind === "terminal" ? from.id : from.linkedTo,
         edit: { connId, path },
       };
-      set((s) => ({ tabs: [...s.tabs, t], activeTabId: t.id }));
+      set((s) => ({ tabs: [...s.tabs, t], ...activate(s, t.id) }));
     },
 
     setDirty: (id, dirty) => {
@@ -487,7 +508,7 @@ export const useApp = create<AppStore>((set, get) => {
       const tab = get().tabs.find((t) => t.id === id);
       if (tab?.kind === "editor") {
         if (tab.dirty && !force) {
-          set({ activeTabId: id });
+          get().activateTab(id);
           get().askConfirm({
             title: "Unsaved changes",
             message: `Close ${tab.title} without saving?`,
@@ -506,11 +527,14 @@ export const useApp = create<AppStore>((set, get) => {
       set((s) => {
         const idx = s.tabs.findIndex((t) => t.id === id);
         const tabs = s.tabs.filter((t) => t.id !== id);
-        const activeTabId =
-          s.activeTabId === id ? (tabs[Math.min(idx, tabs.length - 1)]?.id ?? null) : s.activeTabId;
+        const partner = s.split?.first === id ? s.split.second : s.split?.second === id ? s.split.first : null;
+        const local = tabs.filter((tab) => !s.detached.has(tab.id));
+        const activeTabId = s.activeTabId === id
+          ? (partner ?? local[Math.min(idx, local.length - 1)]?.id ?? null)
+          : s.activeTabId;
         // A browser that followed this terminal can't any more.
         const unlinked = tabs.map((t) => (t.linkedTo === id ? { ...t, linkedTo: undefined, follow: false } : t));
-        return { tabs: unlinked, activeTabId, prompts: s.prompts.filter((p) => p.tabId !== id) };
+        return { tabs: unlinked, activeTabId, split: partner ? null : s.split, prompts: s.prompts.filter((p) => p.tabId !== id) };
       });
     },
 
@@ -520,7 +544,25 @@ export const useApp = create<AppStore>((set, get) => {
       backend().then((b) => b.termClose(id));
     },
 
-    activateTab: (id) => set({ activeTabId: id }),
+    activateTab: (id) => set((s) => s.activeTabId === id ? s : activate(s, id)),
+    splitWith: (id, direction) => set((s) => {
+      if (!s.activeTabId || s.detached.has(id) || !s.tabs.some((tab) => tab.id === id)) return s;
+      return { split: createSplit(s.split, direction, s.activeTabId, id) };
+    }),
+    resizeSplit: (ratio) => set((s) => s.split ? { split: { ...s.split, ratio: splitRatio(ratio) } } : s),
+    closeSplit: () => set({ split: null }),
+    detachTab: (id) => set((s) => {
+      const detached = new Set(s.detached).add(id);
+      const partner = s.split?.first === id ? s.split.second : s.split?.second === id ? s.split.first : null;
+      const fallback = partner ?? s.tabs.find((tab) => !detached.has(tab.id))?.id ?? null;
+      return { detached, split: partner ? null : s.split, activeTabId: s.activeTabId === id ? fallback : s.activeTabId };
+    }),
+    reattachTab: (id) => set((s) => {
+      const detached = new Set(s.detached);
+      detached.delete(id);
+      const editorReloads = { ...s.editorReloads, [id]: (s.editorReloads[id] ?? 0) + 1 };
+      return { detached, editorReloads, activeTabId: id, split: focusPane(s.split, s.activeTabId, id) };
+    }),
 
     reconnect(id) {
       const t = get().tabs.find((x) => x.id === id);
@@ -592,7 +634,7 @@ export const useApp = create<AppStore>((set, get) => {
 
     // Prompts are shown one at a time; the tab of the visible prompt is brought to front.
     pushPrompt: (p) =>
-      set((s) => ({ prompts: [...s.prompts, p], activeTabId: s.prompts.length ? s.activeTabId : p.tabId })),
+      set((s) => ({ prompts: [...s.prompts, p], ...(s.prompts.length ? {} : activate(s, p.tabId)) })),
 
     answerPrompt(id, answer) {
       backend().then((b) => b.promptAnswer(id, answer));
@@ -602,7 +644,7 @@ export const useApp = create<AppStore>((set, get) => {
     dropPrompt: (id) =>
       set((s) => {
         const prompts = s.prompts.filter((p) => p.id !== id);
-        return { prompts, activeTabId: prompts[0]?.tabId ?? s.activeTabId };
+        return { prompts, ...(prompts[0] ? activate(s, prompts[0].tabId) : {}) };
       }),
 
     askConfirm: (confirm) => set({ confirm }),
@@ -610,6 +652,10 @@ export const useApp = create<AppStore>((set, get) => {
     setTheme(theme) {
       localStorage.setItem("sshx.theme", theme);
       set({ theme });
+    },
+    setTerminalScheme(terminalScheme) {
+      storeTerminalScheme(terminalScheme);
+      set({ terminalScheme });
     },
 
     toggleButtonBar() {

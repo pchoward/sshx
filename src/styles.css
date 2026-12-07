@@ -92,6 +92,7 @@ input[type="checkbox"] { height: auto; margin: 0 6px 0 0; }
 .import-tree { list-style: none; padding-left: 18px; margin: 0; }
 .import-preview > .import-tree { padding-left: 0; }
 .import-tree label, .import-consent { display: flex; align-items: center; gap: 6px; padding-block: 3px; }
+.terminal-scheme-sample { padding: 10px; margin-bottom: 8px; border: 1px solid var(--border); border-radius: 4px; }
 .tree { flex: 1; overflow: auto; padding: 2px 0; outline: none; }
 .tree-empty { padding: 16px; color: var(--muted); text-align: center; }
 .row { display: flex; align-items: center; gap: 4px; height: var(--row); padding-right: 6px; white-space: nowrap; border: 1px solid transparent; }
@@ -131,6 +132,10 @@ input[type="checkbox"] { height: auto; margin: 0 6px 0 0; }
 
 .panes { flex: 1; position: relative; min-height: 0; background: var(--panel); }
 .pane { position: absolute; inset: 0; flex-direction: column; }
+.pane-divider { position: absolute; background: var(--border); z-index: 4; touch-action: none; }
+.pane-divider:hover, .pane-divider:focus-visible { background: var(--sel-strong); }
+.pane-divider.vertical { top: 0; bottom: 0; width: 6px; cursor: col-resize; }
+.pane-divider.horizontal { left: 0; right: 0; height: 6px; cursor: row-resize; }
 .terminal-wrap { flex: 1; flex-direction: column; min-height: 0; position: relative; overflow: hidden; }
 .terminal-wrap.bell { filter: invert(0.15); }
 /* content-box: the fit addon reads the computed height, which must exclude padding */

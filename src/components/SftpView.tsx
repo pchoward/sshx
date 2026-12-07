@@ -22,7 +22,7 @@ const startedSeq = new Map<string, number>();
 let placesCache: Promise<LocalPlaces> | null = null;
 const localPlaces = () => (placesCache ??= backend().then((b) => b.localPlaces()));
 
-export function SftpView({ tab, active }: { tab: Tab; active: boolean }) {
+export function SftpView({ tab, active, detached = false }: { tab: Tab; active: boolean; detached?: boolean }) {
   const [layout, setLayout] = useState<Layout>(() => (localStorage.getItem("sshx.layout") as Layout) || "commander");
   const [places, setPlaces] = useState<LocalPlaces | null>(null);
   const [focus, setFocus] = useState<Side>("remote");
@@ -40,7 +40,7 @@ export function SftpView({ tab, active }: { tab: Tab; active: boolean }) {
 
   // Connect (or attach to the terminal's connection) once per attempt.
   useEffect(() => {
-    if (startedSeq.get(tab.id) === tab.connectSeq) return;
+    if (detached || startedSeq.get(tab.id) === tab.connectSeq) return;
     startedSeq.set(tab.id, tab.connectSeq);
     const seq = tab.connectSeq;
     backend().then((b) =>
@@ -62,7 +62,7 @@ export function SftpView({ tab, active }: { tab: Tab; active: boolean }) {
         )
         .catch((e) => useApp.getState().onTabEvent(tab.id, { type: "error", message: String(e), detail: "" })),
     );
-  }, [tab.id, tab.connectSeq, tab.sessionId, tab.quick, tab.reuseConnId]);
+  }, [tab.id, tab.connectSeq, tab.sessionId, tab.quick, tab.reuseConnId, detached]);
 
   useEffect(() => {
     localPlaces().then(setPlaces).catch(() => {});
@@ -200,7 +200,7 @@ export function SftpView({ tab, active }: { tab: Tab; active: boolean }) {
           return;
         }
         const t = document.elementFromPoint(ev.x, ev.y)?.closest<HTMLElement>("[data-drop-dir]");
-        const onRemote = t?.dataset.dropSide === "remote";
+        const onRemote = t?.dataset.dropPane === `${tab.id}:remote`;
         if (ev.type === "over") {
           setOsOver(true);
           useDrag.setState({ over: onRemote ? `${t!.dataset.dropPane}|${t!.dataset.dropDir}` : null });
@@ -209,7 +209,9 @@ export function SftpView({ tab, active }: { tab: Tab; active: boolean }) {
         setOsOver(false);
         useDrag.setState({ over: null });
         if (onRemote) upload(ev.paths, t!.dataset.dropDir!);
-        else if (ev.paths.length) a.setError("Drop files on the server side to upload them.");
+        else if (t?.dataset.dropSide !== "remote" && ev.paths.length && useApp.getState().activeTabId === tab.id) {
+          a.setError("Drop files on the server side to upload them.");
+        }
       });
     });
     return () => {

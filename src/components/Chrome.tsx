@@ -5,6 +5,9 @@ import { MAX_RETRIES, useApp, type Tab } from "../store/app";
 import { parseTarget } from "../lib/tree";
 import { beginPointerDrag, consumeDragClick, useDrag } from "../lib/drag";
 import { IconBroadcast, IconButtons, IconFiles, IconPlay, IconRecord, IconRefresh, IconSearch, IconSidebar, IconStop, IconTheme } from "./Icons";
+import { AppearanceDialog } from "./AppearanceDialog";
+import { isTauri } from "../api/backend";
+import { detachTabWindow } from "../lib/tabWindows";
 
 export function Toolbar() {
   const [host, setHost] = useState("");
@@ -12,7 +15,7 @@ export function Toolbar() {
   const [port, setPort] = useState("22");
   const a = useApp.getState();
   const active = useApp((s) => s.tabs.find((t) => t.id === s.activeTabId));
-  const theme = useApp((s) => s.theme);
+  const [appearance, setAppearance] = useState(false);
   const buttonBar = useApp((s) => s.buttonBar);
   const broadcast = useApp((s) => s.broadcast);
 
@@ -87,11 +90,13 @@ export function Toolbar() {
       <button className="icon" title="Find in scrollback (Ctrl+Shift+F)" disabled={!active || active.kind !== "terminal"} onClick={() => a.setFindOpen(true)}><IconSearch /></button>
       <button
         className="icon"
-        title={`Theme: ${theme}`}
-        onClick={() => a.setTheme(theme === "system" ? "dark" : theme === "dark" ? "light" : "system")}
+        title="Appearance"
+        aria-label="Appearance"
+        onClick={() => setAppearance(true)}
       >
         <IconTheme />
       </button>
+      {appearance && <AppearanceDialog onClose={() => setAppearance(false)} />}
     </div>
   );
 }
@@ -106,8 +111,12 @@ const stateLabel: Record<Tab["state"], string> = {
 };
 
 export function TabBar() {
-  const tabs = useApp((s) => s.tabs);
+  const allTabs = useApp((s) => s.tabs);
+  const detached = useApp((s) => s.detached);
+  const tabs = allTabs.filter((tab) => !detached.has(tab.id));
   const activeId = useApp((s) => s.activeTabId);
+  const split = useApp((s) => s.split);
+  const [paneMenu, setPaneMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   const over = useDrag((s) => s.over);
   const a = useApp.getState();
 
@@ -126,9 +135,14 @@ export function TabBar() {
         const k = t ? `tab|${t.id}|${t.after ? "after" : "before"}` : null;
         if (useDrag.getState().over !== k) useDrag.setState({ over: k });
       },
-      onDrop: (x, _y, el) => {
+      onDrop: (x, y, el) => {
         const t = target(el, x);
-        if (!t || t.id === id) return;
+        if (!t) {
+          const bar = document.querySelector(".tabbar")?.getBoundingClientRect();
+          if (bar && (y > bar.bottom + 35 || y < bar.top - 35)) void detachTabWindow(id);
+          return;
+        }
+        if (t.id === id) return;
         const next = useApp.getState().tabs.slice();
         const from = next.findIndex((x) => x.id === id);
         const [m] = next.splice(from, 1);
@@ -146,6 +160,7 @@ export function TabBar() {
           role="tab"
           data-tab-id={t.id}
           aria-selected={t.id === activeId}
+          tabIndex={t.id === activeId ? 0 : -1}
           className={`tab${t.id === activeId ? " active" : ""}${over === `tab|${t.id}|before` ? " drop-before" : ""}${over === `tab|${t.id}|after` ? " drop-after" : ""}`}
           onPointerDown={(e) => {
             if (e.button === 1) {
@@ -153,8 +168,20 @@ export function TabBar() {
               a.closeTab(t.id);
               return;
             }
+            if (e.button !== 0) return;
             a.activateTab(t.id);
             startDrag(e, t.id, t.title);
+          }}
+          onContextMenu={(event) => {
+            event.preventDefault();
+            setPaneMenu({ id: t.id, x: Math.min(event.clientX, window.innerWidth - 210), y: event.clientY });
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+              event.preventDefault();
+              const rect = event.currentTarget.getBoundingClientRect();
+              setPaneMenu({ id: t.id, x: Math.min(rect.left, window.innerWidth - 210), y: rect.bottom });
+            }
           }}
           onClick={() => consumeDragClick()}
           title={t.kind === "editor" ? `${t.edit?.path}${t.dirty ? " (unsaved)" : ""}` : `${t.title} — ${t.kind === "sftp" ? "files, " : ""}${stateLabel[t.state]}`}
@@ -168,6 +195,28 @@ export function TabBar() {
           <button className="tab-close" title="Close" onPointerDown={(e) => e.stopPropagation()} onClick={() => a.closeTab(t.id)}>×</button>
         </div>
       ))}
+      {paneMenu && <>
+        <div className="menu-backdrop" onClick={() => setPaneMenu(null)} />
+        <div className="menu" style={{ left: paneMenu.x, top: paneMenu.y }} onKeyDown={(event) => {
+          if (event.key === "Escape") setPaneMenu(null);
+        }}>
+          {(["sideBySide", "stacked"] as const).map((direction) => <button
+            key={direction}
+            autoFocus={direction === "sideBySide"}
+            disabled={tabs.length < 2}
+            onClick={() => {
+              const other = paneMenu.id !== activeId ? paneMenu.id : tabs.find((t) => t.id !== activeId)?.id;
+              if (other) a.splitWith(other, direction);
+              setPaneMenu(null);
+            }}
+          >{direction === "sideBySide" ? "Split side by side" : "Split top and bottom"}</button>)}
+          {split && <button onClick={() => { a.closeSplit(); setPaneMenu(null); }}>Close split</button>}
+          {isTauri && <button onClick={() => {
+            void detachTabWindow(paneMenu.id);
+            setPaneMenu(null);
+          }}>Move to new window</button>}
+        </div>
+      </>}
     </div>
   );
 }

@@ -4,11 +4,13 @@ import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { WebLinksAddon } from "@xterm/addon-web-links";
+import { SerializeAddon } from "@xterm/addon-serialize";
 import "@xterm/xterm/css/xterm.css";
 import { backend } from "../api/backend";
 import { useApp, type Tab } from "../store/app";
 import { compileRules, DEFAULT_HIGHLIGHTS } from "../lib/highlight";
 import { Highlighter } from "../lib/termHighlight";
+import { subscribeFrames, type TerminalFrame } from "../lib/detachedProtocol";
 
 const MAX_SCROLLBACK = 1_000_000;
 
@@ -16,7 +18,29 @@ const MAX_SCROLLBACK = 1_000_000;
 // Module-level so React StrictMode's double-run of effects can't open a
 // second connection or lose output written to a disposed terminal.
 const terminals = new Map<string, Terminal>();
+const serializers = new Map<string, SerializeAddon>();
+const detachedSinks = new Map<string, (data: string) => void>();
 const startedSeq = new Map<string, number>();
+
+export function watchDetachedTerminal(id: string, send: (frame: TerminalFrame) => void) {
+  const terminal = terminals.get(id);
+  const serializer = serializers.get(id);
+  if (!terminal || !serializer) return () => {};
+  let ready = false;
+  const pending: string[] = [];
+  const sink = (data: string) => {
+    if (ready) send({ kind: "data", data });
+    else pending.push(data);
+  };
+  detachedSinks.set(id, sink);
+  terminal.write("", () => {
+    if (detachedSinks.get(id) !== sink) return;
+    send({ kind: "snapshot", content: serializer.serialize({ scrollback: 1000 }), cols: terminal.cols, rows: terminal.rows });
+    ready = true;
+    for (const data of pending.splice(0)) send({ kind: "data", data });
+  });
+  return () => { if (detachedSinks.get(id) === sink) detachedSinks.delete(id); };
+}
 
 function decode(b64: string): Uint8Array {
   const s = atob(b64);
@@ -38,17 +62,21 @@ export function terminalTheme(dark: boolean): ITheme {
 interface Props {
   tab: Tab;
   active: boolean;
+  visible?: boolean;
+  detached?: boolean;
   dark: boolean;
 }
 
-export function TerminalView({ tab, active, dark }: Props) {
+export function TerminalView({ tab, active, visible = active, detached = false, dark }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const term = useRef<Terminal | null>(null);
   const fit = useRef<FitAddon | null>(null);
   const search = useRef<SearchAddon | null>(null);
+  const remoteResize = useRef(!detached);
   const highlighter = useRef<Highlighter | null>(null);
   const highlights = useApp((s) => s.tree.highlights);
   const broadcast = useApp((s) => s.broadcast);
+  const scheme = useApp((s) => s.terminalScheme);
   const [bellFlash, setBellFlash] = useState(false);
   const findOpen = useApp((s) => s.findOpen && active);
   const settings = tab.terminal;
@@ -62,7 +90,7 @@ export function TerminalView({ tab, active, dark }: Props) {
       cursorStyle: settings.cursorStyle,
       cursorBlink: settings.cursorBlink,
       allowProposedApi: true,
-      theme: terminalTheme(dark),
+      theme: { ...terminalTheme(dark), ...scheme?.theme },
       rightClickSelectsWord: !settings.rightClickPaste,
     });
     const f = new FitAddon();
@@ -70,6 +98,9 @@ export function TerminalView({ tab, active, dark }: Props) {
     t.loadAddon(f);
     t.loadAddon(s);
     t.loadAddon(new Unicode11Addon());
+    const serializer = new SerializeAddon();
+    t.loadAddon(serializer);
+    if (!detached) serializers.set(tab.id, serializer);
     t.unicode.activeVersion = "11";
     t.loadAddon(new WebLinksAddon((_e, uri) => window.open(uri, "_blank", "noopener")));
     t.open(host.current!);
@@ -91,9 +122,24 @@ export function TerminalView({ tab, active, dark }: Props) {
     const hl = new Highlighter(t);
     hl.setRules(compileRules(useApp.getState().tree.highlights ?? DEFAULT_HIGHLIGHTS));
     highlighter.current = hl;
+    const unframe = detached ? subscribeFrames((frame) => {
+      if (frame.kind === "snapshot") {
+        t.reset();
+        t.resize(frame.cols, frame.rows);
+        t.write(frame.content, () => {
+          remoteResize.current = true;
+          f.fit();
+          void backend().then((b) => b.termResize(tab.id, t.cols, t.rows));
+        });
+      } else {
+        t.write(decode(frame.data));
+      }
+    }) : undefined;
     const d1 = t.onData((d) => send(d));
     const d2 = t.onBinary((d) => send(d, true));
-    const d3 = t.onResize(({ cols, rows }) => backend().then((b) => b.termResize(tab.id, cols, rows)));
+    const d3 = t.onResize(({ cols, rows }) => {
+      if (remoteResize.current) void backend().then((b) => b.termResize(tab.id, cols, rows));
+    });
     const d4 = t.onBell(() => {
       if (settings.bell === "visual") {
         setBellFlash(true);
@@ -160,9 +206,11 @@ export function TerminalView({ tab, active, dark }: Props) {
       el.removeEventListener("contextmenu", onContext);
       [d1, d2, d3, d4, d5].forEach((d) => d.dispose());
       hl.dispose();
+      unframe?.();
       highlighter.current = null;
       t.dispose();
       if (terminals.get(tab.id) === t) terminals.delete(tab.id);
+      if (serializers.get(tab.id) === serializer) serializers.delete(tab.id);
       term.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -171,7 +219,7 @@ export function TerminalView({ tab, active, dark }: Props) {
   // (Re)connect whenever connectSeq changes; exactly once per attempt.
   useEffect(() => {
     const t = term.current;
-    if (!t || startedSeq.get(tab.id) === tab.connectSeq) return;
+    if (detached || !t || startedSeq.get(tab.id) === tab.connectSeq) return;
     startedSeq.set(tab.id, tab.connectSeq);
     const seq = tab.connectSeq;
     fit.current?.fit();
@@ -191,7 +239,10 @@ export function TerminalView({ tab, active, dark }: Props) {
           },
           (ev) => {
           if (startedSeq.get(tab.id) !== seq) return; // superseded by a reconnect
-          if (ev.type === "data") terminals.get(tab.id)?.write(decode(ev.data));
+          if (ev.type === "data") {
+            terminals.get(tab.id)?.write(decode(ev.data));
+            detachedSinks.get(tab.id)?.(ev.data);
+          }
           else useApp.getState().onTabEvent(tab.id, ev);
           },
         )
@@ -211,24 +262,24 @@ export function TerminalView({ tab, active, dark }: Props) {
   }, []);
 
   useEffect(() => {
-    if (active) {
+    if (visible) {
       requestAnimationFrame(() => {
         fit.current?.fit();
-        if (!useApp.getState().prompts.length) term.current?.focus();
+        if (active && !useApp.getState().prompts.length) term.current?.focus();
       });
     }
-  }, [active]);
+  }, [active, visible]);
 
   useEffect(() => {
-    if (term.current) term.current.options.theme = terminalTheme(dark);
-  }, [dark]);
+    if (term.current) term.current.options.theme = { ...terminalTheme(dark), ...scheme?.theme };
+  }, [dark, scheme]);
 
   useEffect(() => {
     highlighter.current?.setRules(compileRules(highlights ?? DEFAULT_HIGHLIGHTS));
   }, [highlights]);
 
   return (
-    <div className={`terminal-wrap${bellFlash ? " bell" : ""}`} style={{ display: active ? "flex" : "none" }}>
+    <div className={`terminal-wrap${bellFlash ? " bell" : ""}`} style={{ display: visible ? "flex" : "none" }}>
       {broadcast && (
         <div className="broadcast-banner" data-testid="broadcast-banner">
           Typing goes to all connected terminals.{" "}

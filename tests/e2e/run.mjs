@@ -336,6 +336,57 @@ try {
     await js(`document.querySelector('[data-testid=conflict-ok]').click()`);
   };
 
+  await test("split panes show a terminal and its linked file browser in both directions", async () => {
+    await openSession("kc-save");
+    await waitConnected();
+    await ctrlAltS();
+    await waitFor("linked file browser", async () => !!(await panePath("remote")));
+    const splitMenu = () => js(`[...document.querySelectorAll('.tab')].find(t => !t.classList.contains('active'))
+      .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 100, clientY: 100 }));`);
+    await splitMenu();
+    await clickText(".tabbar .menu button", "Split side by side");
+    await one(".pane-divider.vertical");
+    await waitFor("two visible panes", async () => (await $(".pane[style*=flex]")).length === 2);
+    await splitMenu();
+    await clickText(".tabbar .menu button", "Split top and bottom");
+    await one(".pane-divider.horizontal");
+    await splitMenu();
+    await clickText(".tabbar .menu button", "Close split");
+    await waitFor("one visible pane", async () => (await $(".pane[style*=flex]")).length === 1);
+    await closeActiveTab();
+    await closeActiveTab();
+  });
+
+  await test("a detached terminal keeps its connection and returns to the main window", async () => {
+    await openSession("kc-save");
+    await waitConnected();
+    const main = await wd("GET", "/window");
+    await js(`document.querySelector('.tab.active').dispatchEvent(
+      new MouseEvent('contextmenu', { bubbles: true, clientX: 100, clientY: 100 })
+    );`);
+    await clickText(".tabbar .menu button", "Move to new window");
+    const child = await waitFor("detached tab window", async () =>
+      (await wd("GET", "/window/handles")).find((handle) => handle !== main));
+    await wd("POST", "/window", { handle: child });
+    try {
+      await waitConnected();
+      const name = `e2e-tearoff-${process.pid}.txt`;
+      await typeInTerminal(`touch /home/tester/${name}\n`);
+      await clickText(".toolbar button", "Return tab");
+      await waitFor("detached window returns", async () => !(await wd("GET", "/window/handles")).includes(child));
+      await wd("POST", "/window", { handle: main });
+      await waitConnected();
+      await ctrlAltS();
+      await one(`${pane("remote")} .crumbs`);
+      await goPath("remote", "/home/tester");
+      await waitRows("remote", name, (names) => names.includes(name));
+      await closeActiveTab();
+      await closeActiveTab();
+    } finally {
+      await wd("POST", "/window", { handle: main }).catch(() => {});
+    }
+  });
+
   await test("SCP fallback shows a banner and uploads and downloads through the queue", async () => {
     await openSession("scp-only");
     await acceptHostKey();
