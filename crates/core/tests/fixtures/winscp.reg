@@ -6,4 +6,4 @@ Windows Registry Editor Version 5.00
 "UserName"="deploy"
 "FSProtocol"=dword:00000002
 "PublicKeyFile"="C:\\keys\\deploy.ppk"
-"Password"="fixture-value"
+"Password"="A35C7E5C38392C3033252C2E35313D2E257239243D312C30393A352428292E39712A3D302939"

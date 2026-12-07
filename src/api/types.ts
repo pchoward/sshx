@@ -66,6 +66,7 @@ export interface Folder {
 }
 
 export type TreeNode = Folder | SessionConfig;
+export type SessionProtection = "off" | "locked" | "unlocked";
 
 export type ImportSource = "openSsh" | "putty" | "winScp" | "fileZilla" | "secureCrt" | "sshx";
 
@@ -185,6 +186,7 @@ export interface ConnectRequest {
   connId?: string;
   /** Terminal: cd here once the shell starts. */
   startDir?: string;
+  runPath?: string;
   cols: number;
   rows: number;
 }

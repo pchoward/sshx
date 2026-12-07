@@ -220,6 +220,26 @@ try {
     }
   });
 
+  await test("optional master password encrypts and restores saved sessions", async () => {
+    const password = "fixture-only master password";
+    await clickText(".session-file-actions button", "Protection…");
+    const fields = await $(".modal input[type=password]");
+    await type(fields[0], password);
+    await type(fields[1], password);
+    await clickText(".modal button", "Encrypt saved sessions");
+    await waitFor("session protection dialog closes", async () => !(await modalTitle()), 30000);
+    const sessionFile = join(dataDir, "sessions.json");
+    const sealed = readFileSync(sessionFile);
+    if (sealed.subarray(0, 7).toString() !== "SSHXENC") throw new Error("session encryption header was missing");
+    if (sealed.includes("kc-save") || sealed.includes(password)) throw new Error("encrypted session file contained plaintext");
+    await clickText(".session-file-actions button", "Protection…");
+    await type(await one(".modal input[type=password]"), password);
+    await click(await one(".modal input[type=checkbox]"));
+    await clickText(".modal button", "Turn off protection");
+    await waitFor("protection is disabled", async () => !(await modalTitle()), 30000);
+    if (!readFileSync(sessionFile, "utf8").includes("kc-save")) throw new Error("session settings were not restored");
+  });
+
   await test("keyboard-interactive MFA (password + TOTP)", async () => {
     await openSession("mfa");
     for (let round = 0; round < 3; round++) {
@@ -416,6 +436,33 @@ try {
     if (readFileSync(join(destination, name), "utf8") !== body) throw new Error("SCP round trip changed the contents");
     await closeActiveTab();
     await closeActiveTab();
+  });
+
+  await test("Run in terminal launches a confirmed remote executable", async () => {
+    await openSession("kc-save");
+    await waitConnected();
+    const script = `e2e-run-${process.pid}.sh`;
+    const marker = `e2e-ran-${process.pid}.txt`;
+    await typeInTerminal(`cd /tmp && printf '#!/bin/sh\\ntouch /tmp/${marker}\\n' > ${script} && chmod 700 ${script}\n`);
+    await ctrlAltS();
+    await one(`${pane("remote")} .crumbs`);
+    await goPath("remote", "/tmp");
+    await waitRows("remote", script, (names) => names.includes(script));
+    await js(`[...document.querySelectorAll(arguments[0]+' .file-row')].find(r => r.dataset.name === arguments[1])
+      .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 900, clientY: 240 }));`, pane("remote"), script);
+    await clickText(".menu button", "Run in terminal…");
+    await clickText(".modal button", "Run");
+    await waitConnected();
+    await ctrlAltS();
+    const activeRemote = `.sftp-view[style*=flex] ${pane("remote")}`;
+    await one(`${activeRemote} .crumbs`);
+    await js(`document.querySelector(arguments[0]+' .crumbs').click()`, activeRemote);
+    await type(await one(`${activeRemote} .path-input`), "/tmp\uE007");
+    await waitFor("remote executable created its marker", async () => js(
+      `return [...document.querySelectorAll(arguments[0]+' .file-row')].some(r => r.dataset.name === arguments[1])`,
+      activeRemote, marker,
+    ));
+    for (let i = 0; i < 4; i++) await closeActiveTab();
   });
 
   await test("Ctrl+Alt+S opens the file browser in the shell's folder; follow terminal", async () => {

@@ -19,6 +19,7 @@ pub mod queue;
 pub mod remote_fs;
 mod scp;
 pub mod secrets;
+mod session_cipher;
 pub mod sessions;
 pub mod shell;
 pub mod sync;

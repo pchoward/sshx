@@ -1,20 +1,24 @@
 # Changelog
 
-## Phase 7 – In progress
+## v1.0.0 release candidate · Phase 7
 
 - Added an Appearance dialog with system, light, and dark themes, plus terminal color scheme import from iTerm2 and Windows Terminal.
 - Added resizable side-by-side and stacked panes for existing terminal, browser, and editor tabs.
 - Added tear-off windows for live tabs. A detached terminal keeps its existing SSH connection and brings its recent scrollback into the new window.
 - Added CI builds for Windows MSI and portable EXE, macOS DMG, and Linux AppImage and DEB, with package checks and SHA-256 files. Added a README with desktop screenshots.
 - Updated Monaco’s HTML sanitizer dependency to a patched release.
+- Added optional master-password protection for saved sessions using Argon2id and XChaCha20-Poly1305. SSH credentials remain in the OS keychain.
+- Added an app menu, current-directory status, and a confirmed Run in terminal action for remote executable files.
+- Fixed a Clippy warning in the WinSCP saved-password decoder. No behavior change.
 
-## Phase 6 – In progress
+## Phase 6 – Session import and SCP fallback
 
 - Added the core OpenSSH config importer for literal host aliases, including identity paths and saved-session jump chains. Fixture tests cover parsing, route resolution, and invalid jump routes.
 - Added core PuTTY and WinSCP importers for Windows registry exports and live registry entries, plus WinSCP INI backups with nested folders.
 - Added core FileZilla and SecureCRT parsers, plus portable sshx session JSON with remapped IDs and jump routes.
 - Added session-tree Import and Export controls. Imports preview selectable sessions, preserve folders, include required jump hosts, and offer explicit keychain consent for supported saved passwords.
 - Added automatic SCP fallback when the server rejects the SFTP subsystem. The file browser shows a banner and uses the shared transfer queue for upload and download on the existing SSH connection.
+- Added keychain opt-in for WinSCP saved passwords that can be read from registry or INI records. Passwords protected by a source application are reported as unavailable when the importer cannot read them.
 
 ## Phase 5 – Power features (2026-12-06)
 ### Connections

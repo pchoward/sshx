@@ -22,7 +22,12 @@ const startedSeq = new Map<string, number>();
 let placesCache: Promise<LocalPlaces> | null = null;
 const localPlaces = () => (placesCache ??= backend().then((b) => b.localPlaces()));
 
-export function SftpView({ tab, active, detached = false }: { tab: Tab; active: boolean; detached?: boolean }) {
+export function SftpView({ tab, active, detached = false, onRemotePath }: {
+  tab: Tab;
+  active: boolean;
+  detached?: boolean;
+  onRemotePath?: (path: string) => void;
+}) {
   const [layout, setLayout] = useState<Layout>(() => (localStorage.getItem("sshx.layout") as Layout) || "commander");
   const [places, setPlaces] = useState<LocalPlaces | null>(null);
   const [focus, setFocus] = useState<Side>("remote");
@@ -303,6 +308,11 @@ export function SftpView({ tab, active, detached = false }: { tab: Tab; active: 
               ...(commander ? [{ label: "Download to…", run: downloadTo }] : []),
               { label: "Permissions…", run: (_ps: string[], es: FileEntry[]) => es.length && setPerms(es) },
               {
+                label: "Run in terminal…",
+                visible: (entries) => entries.length === 1 && entries[0].kind === "file" && ((entries[0].permissions ?? 0) & 0o111) !== 0,
+                run: (_paths, entries) => a.runRemoteFile(tab.id, entries[0].path),
+              },
+              {
                 label: "Open terminal here",
                 folderLevel: true,
                 run: (_ps: string[], es: FileEntry[]) =>
@@ -313,6 +323,7 @@ export function SftpView({ tab, active, detached = false }: { tab: Tab; active: 
             onPathChange={(p) => {
               setRemotePath(p);
               rememberRemotePath(tab.id, p);
+              onRemotePath?.(p);
             }}
             nav={nav}
           />

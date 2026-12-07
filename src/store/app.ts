@@ -14,6 +14,7 @@ import type {
   SessionConfig,
   Snippet,
   SessionTree,
+  SessionProtection,
   TabEvent,
   TabKind,
   TabState,
@@ -46,6 +47,7 @@ export interface Tab {
   reuseConnId?: string;
   /** Terminal: cd here at start. File browser: first remote folder. */
   startDir?: string;
+  runPath?: string;
   terminal: TerminalSettings;
   state: TabState;
   info?: ConnInfo;
@@ -86,7 +88,11 @@ const stopTimer = (id: string) => {
 /** File browser: last remote folder, so a reconnect returns there. */
 const lastPaths = new Map<string, string>();
 export const rememberRemotePath = (tabId: string, path: string) => {
-  if (path) lastPaths.set(tabId, path);
+  if (!path || lastPaths.get(tabId) === path) return;
+  lastPaths.set(tabId, path);
+  useApp.setState((state) => ({
+    tabs: state.tabs.map((tab) => tab.id === tabId ? { ...tab, cwd: path } : tab),
+  }));
 };
 
 export interface ConfirmRequest {
@@ -111,6 +117,7 @@ interface AppStore {
   activeTabId: string | null;
   split: PaneSplit | null;
   detached: ReadonlySet<string>;
+  sessionProtection: SessionProtection | null;
   editorReloads: Readonly<Record<string, number>>;
   prompts: Prompt[];
   editing: { session: SessionConfig; isNew: boolean; parentId: Uuid | null } | null;
@@ -140,6 +147,8 @@ interface AppStore {
   setTree(nodes: TreeNode[]): void;
   applyImport(id: Uuid, selected: Uuid[], folder: string, includePasswords: boolean): Promise<void>;
   exportSessions(): Promise<void>;
+  unlockSessions(password: string): Promise<void>;
+  protectSessions(current: string | null, password: string | null): Promise<void>;
   select(id: Uuid, mode: "single" | "toggle" | "range", visibleIds?: Uuid[]): void;
   setSearch(s: string): void;
   toggleFolder(id: Uuid): void;
@@ -161,6 +170,7 @@ interface AppStore {
   openLinkedSftp(termTabId: string): Promise<void>;
   /** A terminal on a file browser's connection, in `dir`. */
   openTerminalHere(tabId: string, dir: string): void;
+  runRemoteFile(tabId: string, path: string): void;
   setFollow(tabId: string, on: boolean): void;
   connectSelected(): void;
   quickConnect(host: string, port: number, username: string): void;
@@ -249,6 +259,7 @@ export const useApp = create<AppStore>((set, get) => {
     activeTabId: null,
     split: null,
     detached: new Set(),
+    sessionProtection: null,
     editorReloads: {},
     prompts: [],
     editing: null,
@@ -269,8 +280,12 @@ export const useApp = create<AppStore>((set, get) => {
       b.onPrompt((p) => get().pushPrompt(p));
       b.onPromptClosed((id) => get().dropPrompt(id));
       try {
-        const [info, tree] = await Promise.all([b.appInfo(), b.sessionsLoad()]);
-        set({ info, tree });
+        const [info, sessionProtection] = await Promise.all([b.appInfo(), b.sessionsProtection()]);
+        if (sessionProtection === "locked") {
+          set({ info, sessionProtection });
+        } else {
+          set({ info, sessionProtection, tree: await b.sessionsLoad() });
+        }
       } catch (e) {
         set({ error: String(e) });
       }
@@ -285,6 +300,14 @@ export const useApp = create<AppStore>((set, get) => {
       await sessionWrite;
       await (await backend()).exportSessions();
     },
+    unlockSessions: async (password) => {
+      const tree = await (await backend()).sessionsUnlock(password);
+      set({ tree, sessionProtection: "unlocked" });
+    },
+    protectSessions: (current, password) => serializeSessionWrite(async () => {
+      const sessionProtection = await (await backend()).sessionsSetProtection(current, password);
+      set({ sessionProtection });
+    }),
 
     select(id, mode, visibleIds) {
       const { selected, anchor } = get();
@@ -482,6 +505,33 @@ export const useApp = create<AppStore>((set, get) => {
       });
     },
 
+    runRemoteFile(tabId, path) {
+      get().askConfirm({
+        title: "Run in terminal",
+        message: `Run ${path} in a new terminal on this server?`,
+        confirmLabel: "Run",
+        onConfirm: () => {
+          const tab = get().tabs.find((candidate) => candidate.id === tabId);
+          if (!tab?.info || tab.state !== "connected") {
+            set({ error: "Connect the file browser before running a remote file." });
+            return;
+          }
+          openTab({
+            kind: "terminal",
+            title: tab.title,
+            sessionId: tab.sessionId,
+            quick: tab.quick ?? (tab.sessionId ? undefined : {
+              host: tab.info.host, port: tab.info.port, username: tab.info.username,
+            }),
+            terminal: tab.terminal,
+            reuseConnId: tab.info.connId,
+            startDir: path.slice(0, path.lastIndexOf("/")) || "/",
+            runPath: path,
+          });
+        },
+      });
+    },
+
     setFollow(tabId, on) {
       const t = get().tabs.find((x) => x.id === tabId);
       if (!t?.linkedTo) return;
@@ -577,6 +627,7 @@ export const useApp = create<AppStore>((set, get) => {
         error: undefined,
         info: undefined,
         reuseConnId: undefined,
+        runPath: undefined,
         startDir,
         retry: t.retry ? { ...t.retry, at: Date.now() } : undefined,
       });

@@ -30,6 +30,7 @@ import type {
   PromptAnswer,
   SecretStatus,
   SessionTree,
+  SessionProtection,
   ImportPreview,
   ImportSource,
   TabEvent,
@@ -40,6 +41,9 @@ export interface Backend {
   appInfo(): Promise<AppInfo>;
   sessionsLoad(): Promise<SessionTree>;
   sessionsSave(tree: SessionTree): Promise<void>;
+  sessionsProtection(): Promise<SessionProtection>;
+  sessionsUnlock(password: string): Promise<SessionTree>;
+  sessionsSetProtection(current: string | null, password: string | null): Promise<SessionProtection>;
   pickImportFile(): Promise<string | null>;
   importPreview(source: ImportSource, path: string | null): Promise<ImportPreview>;
   importApply(id: Uuid, selected: Uuid[], folder: string, includePasswords: boolean): Promise<SessionTree>;
@@ -151,6 +155,9 @@ async function tauriBackend(): Promise<Backend> {
     appInfo: () => invoke("app_info"),
     sessionsLoad: () => invoke("sessions_load"),
     sessionsSave: (tree) => invoke("sessions_save", { tree }),
+    sessionsProtection: () => invoke("sessions_protection"),
+    sessionsUnlock: (password) => invoke("sessions_unlock", { password }),
+    sessionsSetProtection: (current, password) => invoke("sessions_set_protection", { current, password }),
     pickImportFile: async () => {
       const { open } = await import("@tauri-apps/plugin-dialog");
       return open({ multiple: false, directory: false, title: "Choose a session import file" });

@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use secrecy::SecretString;
 use sshx_core::secrets::{KeyringStore, SecretKind, secret_key};
-use sshx_core::sessions::SessionTree;
+use sshx_core::sessions::{SessionProtection, SessionTree};
 use tauri::State;
 use tauri::ipc::Channel;
 use tokio::sync::{mpsc, oneshot};
@@ -36,6 +36,52 @@ pub fn sessions_load(state: St<'_>) -> Res<SessionTree> {
         .sessions
         .load()
         .map_err(|e| format!("Could not read saved sessions: {e}"))
+}
+
+#[tauri::command]
+pub fn sessions_protection(state: St<'_>) -> Res<SessionProtection> {
+    state
+        .sessions
+        .protection()
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub async fn sessions_unlock(state: St<'_>, password: String) -> Res<SessionTree> {
+    let state = state.inner().clone();
+    let password = SecretString::from(password);
+    tauri::async_runtime::spawn_blocking(move || {
+        state
+            .sessions
+            .unlock(&password)
+            .map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|_| "Could not unlock saved sessions".to_string())?
+}
+
+#[tauri::command]
+pub async fn sessions_set_protection(
+    state: St<'_>,
+    current: Option<String>,
+    password: Option<String>,
+) -> Res<SessionProtection> {
+    let state = state.inner().clone();
+    let current = current.map(SecretString::from);
+    let password = password.map(SecretString::from);
+    tauri::async_runtime::spawn_blocking(move || {
+        let _write = state.session_write.lock().unwrap();
+        state
+            .sessions
+            .set_protection(current.as_ref(), password.as_ref())
+            .map_err(|error| error.to_string())?;
+        state
+            .sessions
+            .protection()
+            .map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|_| "Could not change session protection".to_string())?
 }
 
 /// Save the tree; secrets of sessions that disappeared are removed from the keychain.
