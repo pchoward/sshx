@@ -37,6 +37,18 @@ jobs:
           find dl -type f ! -name SHA256SUMS.txt -exec cp {} out/ \;
           v="${TAG#v}"
           [ -f out/sshx-portable.exe ] && mv out/sshx-portable.exe "out/sshx_${v}_x64_portable.exe"
+          # Auto-update manifest from the signed packages; the signatures go
+          # into it, so the .sig files themselves aren't release assets.
+          if ls out/*.sig >/dev/null 2>&1; then
+            python3 .github/scripts/update-manifest.py out "$TAG" \
+              "https://github.com/${{ github.repository }}/releases/download/$TAG" \
+              "docs/releases/$TAG.md" > latest.json
+            cat latest.json
+            rm out/*.sig
+            mv latest.json out/
+          else
+            echo "::warning::No signed packages: this release won't be offered as an auto-update"
+          fi
           (cd out && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt)
       - name: Publish the release
         run: |

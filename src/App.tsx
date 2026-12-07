@@ -10,6 +10,8 @@ import { QueuePanel } from "./components/QueuePanel";
 import { ButtonBar } from "./components/ButtonBar";
 import { useDrag } from "./lib/drag";
 import { UnlockSessions } from "./components/SessionProtection";
+import { UpdateBanner, UpdateDialog } from "./components/Updates";
+import { useUpdates } from "./store/updates";
 
 function useDark() {
   const theme = useApp((s) => s.theme);
@@ -38,6 +40,10 @@ export function App() {
 
   useEffect(() => {
     useApp.getState().init();
+    // Quietly look for a newer version a few seconds after start (errors stay silent).
+    if (!useUpdates.getState().auto) return;
+    const timer = setTimeout(() => void useUpdates.getState().check(), 5000);
+    return () => clearTimeout(timer);
   }, []);
 
   useEffect(() => {
@@ -90,6 +96,8 @@ export function App() {
   return (
     <div className="app">
       <Toolbar />
+      <UpdateBanner />
+      <UpdateDialog />
       <div className="main">
         {!collapsed && <SessionTree />}
         <div className="workspace">

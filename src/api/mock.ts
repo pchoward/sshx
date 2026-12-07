@@ -305,6 +305,23 @@ export function mockBackend(): Backend {
       keychainAvailable: true,
       keychainError: null,
     }),
+    // `?mockUpdate` in the URL pretends a newer version exists.
+    updateCheck: async () =>
+      new URLSearchParams(location.search).has("mockUpdate")
+        ? { version: "1.1.0", currentVersion: "1.0.0-mock", notes: "- Auto-update\n- Fixes", date: "2026-12-07T00:00:00Z", manualReason: null }
+        : null,
+    updateInstall: async (onProgress) => {
+      const total = 8_000_000;
+      onProgress({ kind: "started", total });
+      for (let d = 0; d < total; d += 1_000_000) {
+        await new Promise((r) => setTimeout(r, 150));
+        onProgress({ kind: "chunk", downloaded: d + 1_000_000 });
+      }
+      onProgress({ kind: "installing" });
+      await new Promise((r) => setTimeout(r, 500));
+      location.reload();
+    },
+    updateOpenPage: async () => {},
     sessionsLoad: async () => structuredClone(tree),
     sessionsSave: async (t) => {
       tree = structuredClone(t);

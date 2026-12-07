@@ -11,6 +11,7 @@ mod state;
 mod sync;
 mod tab;
 mod tunnels;
+mod updater;
 
 use std::sync::Arc;
 
@@ -26,6 +27,8 @@ pub fn run() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(updater::UpdateState::default())
         .setup(|app| {
             let data_dir = match std::env::var_os("SSHX_DATA_DIR") {
                 Some(d) => d.into(),
@@ -46,6 +49,9 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::app_info,
+            updater::update_check,
+            updater::update_install,
+            updater::update_open_page,
             commands::sessions_load,
             commands::sessions_save,
             commands::sessions_protection,

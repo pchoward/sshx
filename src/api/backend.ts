@@ -34,11 +34,17 @@ import type {
   ImportPreview,
   ImportSource,
   TabEvent,
+  UpdateInfo,
+  UpdateProgress,
   Uuid,
 } from "./types";
 
 export interface Backend {
   appInfo(): Promise<AppInfo>;
+  updateCheck(): Promise<UpdateInfo | null>;
+  /** Downloads, installs and restarts the app (never resolves on success). */
+  updateInstall(onProgress: (p: UpdateProgress) => void): Promise<void>;
+  updateOpenPage(): Promise<void>;
   sessionsLoad(): Promise<SessionTree>;
   sessionsSave(tree: SessionTree): Promise<void>;
   sessionsProtection(): Promise<SessionProtection>;
@@ -153,6 +159,13 @@ async function tauriBackend(): Promise<Backend> {
   };
   return {
     appInfo: () => invoke("app_info"),
+    updateCheck: () => invoke("update_check"),
+    updateInstall: (onProgress) => {
+      const ch = new Channel<UpdateProgress>();
+      ch.onmessage = onProgress;
+      return invoke("update_install", { onProgress: ch });
+    },
+    updateOpenPage: () => invoke("update_open_page"),
     sessionsLoad: () => invoke("sessions_load"),
     sessionsSave: (tree) => invoke("sessions_save", { tree }),
     sessionsProtection: () => invoke("sessions_protection"),
