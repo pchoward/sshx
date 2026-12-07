@@ -14,7 +14,9 @@ Download a package from [GitHub Releases](https://github.com/pchoward/sshx/relea
 | macOS | `.dmg` for your Mac’s architecture |
 | Linux | `.AppImage` or `.deb` |
 
-CI packages include SHA-256 checksums for verification.
+Each release includes `SHA256SUMS.txt` for verification.
+
+**The packages are not code-signed yet.** On Windows, SmartScreen may say "Windows protected your PC": choose **More info → Run anyway**. On macOS, the first start is blocked: right-click the app in Applications, choose **Open**, then **Open** again (or allow it in System Settings → Privacy & Security). After that it starts normally.
 
 ## Get started
 

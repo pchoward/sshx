@@ -140,3 +140,34 @@
 - Saving writes the file **in place** (open with truncate), so its owner, group and permissions stay the same. Before saving, sshx checks the file's size and modification time against what it opened; if someone changed it on the server, you choose Overwrite or Reload. **Review:** in-place writes mean a dropped connection in the middle of a save can leave a short file (WinSCP's default is the same; writing a temporary file and renaming it would change the file's owner and break hard links).
 - **Save with sudo**: when the server says "permission denied", the text goes to a new file in `/tmp` that only you can read (mode 600, created with "fail if it exists"), and sshx types ` sudo cp -- /tmp/sshx-edit-… /path; rm -f -- /tmp/sshx-edit-…` into a terminal on the same connection (the linked one, else any, else it opens one) and shows it. **You type the sudo password in the terminal**; sshx never sees or stores it. The leading space keeps the line out of most shells' history. `cp` onto the existing file keeps its owner and permissions. sshx watches for the staging file to disappear and then checks that the file changed.
 - **External editor**: the file is downloaded to `<data folder>/edit/<id>/<name>` and opened with the system's default app, or a command you set (Editing tab → External editor…, `{file}` = the local copy). sshx checks the copy every second and uploads it once it has stopped changing for a second, with the same "changed on the server" check (then: Upload mine / Take the server's). Uploads continue until you press Stop, which deletes the local copy; copies left from an earlier run are deleted at start. Editor tabs and watched files keep their connection open, like a file browser tab.
+
+> D18–D21 were written after Phases 6–7 were merged, from the code and tests, to record what was built.
+
+## D18 – Session import and export (Phase 6)
+
+- Sources: `~/.ssh/config`, PuTTY (registry or `.reg` export), WinSCP (registry or `WinSCP.ini`), FileZilla (`sitemanager.xml`), SecureCRT (exported XML/INI or its session folder), and sshx's own JSON. Folders are kept. The live Windows registry is read only on Windows; tests use `.reg` files.
+- `~/.ssh/config`: only literal `Host` aliases become sessions. Pattern blocks (`*`, `?`, `!`), `Match` and `Include` are not followed and don't supply settings. `ProxyJump` becomes a jump route to other imported sessions; jump hosts a selected session needs are imported with it.
+- Passwords: the preview shows only how many saved passwords were found. Passwords stay in the app process (never sent to the UI) and go into the OS keychain only if you tick the box. Readable: FileZilla (plain or base64) and WinSCP without a WinSCP master password. Not readable: WinSCP with a master password, SecureCRT (encrypted), PuTTY (doesn't store passwords); these are counted as "unavailable".
+- Host keys are **not** imported from PuTTY/WinSCP: each imported server asks on first connect, as usual.
+- Export writes sshx JSON with session settings and folders only, never keychain data. Import of that JSON gets new ids.
+
+## D19 – SCP fallback (Phase 6)
+
+- When the server refuses the SFTP subsystem, the file browser switches to SCP on the same connection and shows a banner. Detection is automatic; there is no setting.
+- Listing, stat, mkdir, rename, delete, chmod/chown, symlinks and the editor work by running POSIX shell commands over `exec` (`LC_ALL=C`, `stat`, `ls`, `mktemp`, `dd`; names passed with NUL separators). Transfers use `scp -t`/`-f` through the same queue as SFTP. So SCP mode needs a POSIX shell and the usual tools on the server; network devices with a restricted shell may not work.
+- Resume: uploads send segments to a staging folder next to the target and append them; downloads keep the local prefix. The sudo-save staging file is created with `umask 077` and no-clobber.
+- **Review:** SCP mode is slower than SFTP (no pipelining) and every browse runs a remote command, which some servers log.
+
+## D20 – Master password (Phase 7, not in the original spec)
+
+- Optional. It encrypts `sessions.json` (session settings, folders, buttons, highlight rules, bookmarks) with XChaCha20-Poly1305 and a key from Argon2id (64 MiB, 3 passes). A fresh nonce is used for every save. SSH passwords and passphrases stay in the OS keychain as before, so they don't depend on the master password.
+- The master password is never stored; you type it at each start. Not encrypted: `known_hosts`, `queue.json` (server names and paths of pending transfers), session logs, and UI preferences.
+- **Review:** there is no recovery. If the master password is forgotten, the saved session settings are lost (the keychain entries remain but can't be matched up without the settings). The dialog doesn't say this yet.
+
+## D21 – Windows, panes and appearance (Phase 7)
+
+- Split panes show two existing tabs side by side or stacked; they share the tabs' connections.
+- Tear-off windows: the main window keeps owning the tab and its connection; the detached window shows it and sends input back. Closing the detached window returns the tab to the main window. An editor with unsaved changes can't be detached.
+- Colour schemes are imported from iTerm2 (`.itermcolors`) and Windows Terminal (JSON) and stored in the UI's local preferences, not in `sessions.json`.
+- "Run in terminal" for remote executable files asks for confirmation before typing the command.
+- Installers are built by CI on version tags (MSI and portable EXE, DMG for Intel and Apple Silicon, AppImage and DEB) with SHA-256 checksums. **They are not code-signed**: Windows SmartScreen warns, and macOS blocks the first start until you right-click → Open. Signing needs an Apple Developer account and a Windows code-signing certificate (owner's decision).
