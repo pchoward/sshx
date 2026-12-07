@@ -45,6 +45,7 @@ cargo clippy -p sshx-core --tests --target x86_64-pc-windows-gnu -- -D warnings 
 ```
 
 ## Conventions
+- When work is ready: push the branch and open a pull request yourself (the owner reviews and merges on GitHub).
 - Never log or persist secrets. Use `secrecy::SecretString` for passwords/passphrases.
 - `Error` `Display` = short plain-language message; detail via `source()`/`Debug`.
 - All network I/O async (tokio) and time-bounded; nothing may block other connections.
