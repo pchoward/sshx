@@ -9,6 +9,7 @@
 - Updated Monaco’s HTML sanitizer dependency to a patched release.
 - Added optional master-password protection for saved sessions using Argon2id and XChaCha20-Poly1305. SSH credentials remain in the OS keychain.
 - Added an app menu, current-directory status, and a confirmed Run in terminal action for remote executable files.
+- Fixed a Clippy warning in the WinSCP saved-password decoder. No behavior change.
 
 ## Phase 6 – In progress
 

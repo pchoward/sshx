@@ -1,4 +1,4 @@
-# Handoff (end of Phase 5, 2026-12-06)
+# Handoff (Phase 7 in review, 2026-12-06)
 
 Read first: `SPEC.md` (requirements), `CLAUDE.md` (layout, commands, conventions), `docs/decisions.md` (D1–D17),
 `docs/plan.md` (phase table), `CHANGELOG.md`.
