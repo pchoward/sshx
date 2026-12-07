@@ -41,6 +41,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 SSHX_REQUIRE_IT=1 cargo test --workspace     # integration tests fail instead of skip if the server is down
 npx tauri build --debug --no-bundle && tests/e2e/run.sh   # E2E; needs xvfb, gnome-keyring, WebKitWebDriver, tauri-driver
 cargo clippy -p sshx-core --tests --target x86_64-pc-windows-gnu -- -D warnings   # type-check Windows-only code
+# release: push tag vX.Y.Z, wait for CI, add docs/releases/vX.Y.Z.md on main, then Actions → Release → Run workflow (tag)
 ```
 
 ## Conventions
