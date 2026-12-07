@@ -12,7 +12,6 @@ Read first: `SPEC.md` (requirements), `CLAUDE.md` (layout, commands, conventions
 
 ## Open items for the owner
 - Code signing: deferred by the owner (personal use); nice-to-have for later (D21).
-- Master password has no recovery and the dialog doesn't warn about it (D20).
 - Earlier review items: in-place saves, sudo-save approach, editor without TS/CSS/HTML IntelliSense (D17).
 
 ## Hard rules from the owner (do not break)

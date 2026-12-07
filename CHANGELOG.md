@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+- The master password dialog now warns that a forgotten master password can't be recovered, and requires you to confirm that before encrypting or changing it.
+
 ## v1.0.0 release candidate · Phase 7
 
 - Added an Appearance dialog with system, light, and dark themes, plus terminal color scheme import from iTerm2 and Windows Terminal.

@@ -39,9 +39,10 @@ export function SessionProtectionDialog({ onClose }: { onClose: () => void }) {
   const [password, setPassword] = useState("");
   const [confirmation, setConfirmation] = useState("");
   const [disable, setDisable] = useState(false);
+  const [understood, setUnderstood] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const valid = (!encrypted || !!current) && (disable || (!!password && password === confirmation));
+  const valid = (!encrypted || !!current) && (disable || (!!password && password === confirmation && understood));
   const apply = async () => {
     setBusy(true);
     setError("");
@@ -82,6 +83,15 @@ export function SessionProtectionDialog({ onClose }: { onClose: () => void }) {
         </label>
         <label className="import-field">Confirm master password
           <input type="password" autoComplete="new-password" value={confirmation} disabled={busy} onChange={(event) => setConfirmation(event.target.value)} />
+        </label>
+        <p className="protect-warning" role="note">
+          <strong>There is no way to recover a forgotten master password.</strong> Without it, your saved sessions, folders,
+          buttons and bookmarks can't be opened, and you would have to set them up again. Write it down or keep it in a
+          password manager.
+        </p>
+        <label className="check">
+          <input type="checkbox" data-testid="protect-understood" checked={understood} disabled={busy} onChange={(event) => setUnderstood(event.target.checked)} />
+          I understand that a forgotten master password can't be recovered
         </label>
       </>}
       {busy && <p role="status">Updating protection…</p>}
